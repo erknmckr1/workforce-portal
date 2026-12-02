@@ -56,7 +56,17 @@ const FirePopup: React.FC<FirePopupProps> = ({
     systemWeight: number | null;
   } | null>(null);
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<{
+    orderId: string;
+    goldSetting: number;
+    entryGramage: number | string;
+    exitGramage: number | string;
+    gold_pure_scrap: number;
+    diffirence: number;
+    weighedQuantity: string;
+    weighedWeight: string;
+    resultWeight: string;
+  }>({
     orderId: "",
     goldSetting: 0,
     entryGramage: 0,
@@ -135,10 +145,10 @@ const FirePopup: React.FC<FirePopupProps> = ({
       });
 
       // Siparişe ait geçmişi çek
-      const historyRes = await apiClient.get(
+      const historyRes = await apiClient.get<ScrapMeasurement[]>(
         `/mes/scrap-measurements?order_no=${form.orderId}`,
       );
-      const historyList = historyRes.data || [];
+      const historyList: ScrapMeasurement[] = historyRes.data || [];
       setHistory(historyList);
 
       // Varsayılan olarak her zaman sıfır Giriş Modu ile açalım
@@ -155,7 +165,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
         resultWeight: "",
       });
 
-      const hasOpenRecord = historyList.some((item: any) => !item.exit_measurement);
+      const hasOpenRecord = historyList.some((item: ScrapMeasurement) => !item.exit_measurement);
       if (hasOpenRecord) {
         toast.info("Sipariş getirildi. Yeni giriş yapabilir veya sağ listedeki açık kayda tıklayarak çıkış yapabilirsiniz.");
       } else {
@@ -246,8 +256,11 @@ const FirePopup: React.FC<FirePopupProps> = ({
       setTimeout(() => {
         orderInputRef.current?.focus();
       }, 100);
-    } catch (error) {
-      toast.error("İşlem başarısız oldu.", { description: (error as any)?.message || (error as any)?.response?.data?.message || "Bilinmeyen bir hata oluştu." });
+    } catch (error: unknown) {
+      const err = error as { message?: string; response?: { data?: { message?: string } } };
+      toast.error("İşlem başarısız oldu.", {
+        description: err?.message || err?.response?.data?.message || "Bilinmeyen bir hata oluştu.",
+      });
     } finally {
       setLoading(false);
     }
@@ -315,16 +328,16 @@ const FirePopup: React.FC<FirePopupProps> = ({
     <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-background/60 backdrop-blur-sm animate-in fade-in duration-300">
       <div className="bg-card/80 backdrop-blur-xl border border-border w-full rounded-3xl shadow-2xl overflow-hidden flex flex-col h-full">
         {/* Header */}
-        <div className="p-6 border-b border-border flex items-center justify-between bg-linear-to-r from-mds/10 to-transparent">
+        <div className="shrink-0 px-6 py-3.5 border-b border-border flex items-center justify-between bg-linear-to-r from-mds/10 to-transparent">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-mds/20 rounded-2xl">
-              <Calculator className="text-mds" size={24} />
+            <div className="p-2.5 bg-mds/20 rounded-xl">
+              <Calculator className="text-mds" size={20} />
             </div>
             <div>
-              <h2 className="text-xl font-black tracking-tight text-foreground uppercase">
+              <h2 className="text-lg font-black tracking-tight text-foreground uppercase leading-tight">
                 {areaName === "taslama" ? "Veri Girişi" : "Fire Veri Girişi"}
               </h2>
-              <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">
+              <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">
                 {areaName} Terminali
               </p>
             </div>
@@ -333,14 +346,14 @@ const FirePopup: React.FC<FirePopupProps> = ({
             onClick={onClose}
             className="p-2 hover:bg-secondary rounded-full transition-colors text-muted-foreground hover:text-foreground"
           >
-            <X size={24} />
+            <X size={22} />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-5 lg:p-6 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-1 gap-6">
           {/* Left Column: Form */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="space-y-4">
+          <div className="lg:col-span-5 lg:h-full min-h-0 lg:overflow-y-auto lg:pr-1 space-y-3.5">
+            <div className="space-y-1.5">
               <label className="text-[10px] font-bold text-mds uppercase tracking-[0.2em] ml-1">
                 Sipariş No / Barkod
               </label>
@@ -354,20 +367,20 @@ const FirePopup: React.FC<FirePopupProps> = ({
                   }
                   onKeyDown={(e) => e.key === "Enter" && handleSearchOrder()}
                   placeholder="OKUTUN VEYA YAZIN..."
-                  className="w-full bg-secondary/50 border border-border rounded-2xl px-5 py-4 text-lg font-mono tracking-widest focus:border-mds/50 outline-none transition-all placeholder:text-muted-foreground/30"
+                  className="w-full bg-secondary/50 border border-border rounded-xl px-4 py-2.5 pr-12 text-base font-mono tracking-widest focus:border-mds/50 outline-none transition-all placeholder:text-muted-foreground/30"
                 />
                 <button
                   onClick={handleSearchOrder}
                   disabled={loading}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-2 bg-mds text-primary-foreground rounded-xl hover:bg-mds/80 transition-colors shadow-lg shadow-mds/20"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 bg-mds text-primary-foreground rounded-lg hover:bg-mds/80 transition-colors shadow-md shadow-mds/20"
                 >
-                  <Search size={18} />
+                  <Search size={16} />
                 </button>
               </div>
               {orderInfo && (
-                <div className="mt-3 p-4 bg-secondary/40 rounded-2xl border border-border space-y-2 animate-in fade-in duration-200">
-                  <div className="flex justify-between items-center gap-4">
-                    <div className="flex items-center gap-2">
+                <div className="mt-2 px-3.5 py-2.5 bg-secondary/40 rounded-xl border border-border space-y-1 animate-in fade-in duration-200">
+                  <div className="flex justify-between items-center gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
                       <div className="text-xs font-mono font-black text-primary truncate">
                         {orderInfo.materialNo}
                       </div>
@@ -382,15 +395,15 @@ const FirePopup: React.FC<FirePopupProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="text-[10px] font-bold uppercase text-muted-foreground leading-normal">
+                  <div className="text-[10px] font-bold uppercase text-muted-foreground leading-snug line-clamp-2">
                     {orderInfo.description}
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Ayar
                 </label>
@@ -401,21 +414,21 @@ const FirePopup: React.FC<FirePopupProps> = ({
                   onChange={(e) =>
                     setForm({ ...form, goldSetting: Number(e.target.value) })
                   }
-                  className="w-full bg-secondary/30 border border-border rounded-xl px-4 py-3 outline-none focus:border-border transition-all font-bold"
+                  className="w-full bg-secondary/30 border border-border rounded-xl px-3.5 py-2 text-sm outline-none focus:border-border transition-all font-bold"
                 />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Fark (Gr)
                 </label>
-                <div className="w-full bg-mds/10 border border-mds/20 rounded-xl px-4 py-3 font-black text-mds">
+                <div className="w-full bg-mds/10 border border-mds/20 rounded-xl px-3.5 py-2 text-sm font-black text-mds">
                   {form.diffirence}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Giriş Ölçüsü
                 </label>
@@ -425,13 +438,13 @@ const FirePopup: React.FC<FirePopupProps> = ({
                   onChange={(e) => {
                     const val = e.target.value.replace(",", ".");
                     if (!isNaN(Number(val)) || val === "" || val === ".") {
-                      setForm({ ...form, entryGramage: val as any });
+                      setForm({ ...form, entryGramage: val });
                     }
                   }}
-                  className="w-full bg-secondary/30 border border-border rounded-xl px-4 py-3 outline-none focus:border-success/50 transition-all font-bold text-success"
+                  className="w-full bg-secondary/30 border border-border rounded-xl px-3.5 py-2 text-sm outline-none focus:border-success/50 transition-all font-bold text-success"
                 />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Çıkış Ölçüsü
                 </label>
@@ -442,17 +455,17 @@ const FirePopup: React.FC<FirePopupProps> = ({
                   onChange={(e) => {
                     const val = e.target.value.replace(",", ".");
                     if (!isNaN(Number(val)) || val === "" || val === ".") {
-                      setForm({ ...form, exitGramage: val as any });
+                      setForm({ ...form, exitGramage: val });
                     }
                   }}
-                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-4 py-3 outline-none focus:border-destructive/50 transition-all font-bold text-destructive"
+                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-3.5 py-2 text-sm outline-none focus:border-destructive/50 transition-all font-bold text-destructive"
                 />
               </div>
             </div>
 
             {/* Tartım Alanları */}
-            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-border/50">
-              <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-3 pt-3 border-t border-border/50">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Tartılan Adet
                 </label>
@@ -464,10 +477,10 @@ const FirePopup: React.FC<FirePopupProps> = ({
                     setForm({ ...form, weighedQuantity: e.target.value })
                   }
                   placeholder="0"
-                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-4 py-3 outline-none focus:border-primary transition-all font-bold"
+                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-3.5 py-2 text-sm outline-none focus:border-primary transition-all font-bold"
                 />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Tartılan Gram
                 </label>
@@ -480,56 +493,54 @@ const FirePopup: React.FC<FirePopupProps> = ({
                     setForm({ ...form, weighedWeight: val });
                   }}
                   placeholder="0.00"
-                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-4 py-3 outline-none focus:border-primary transition-all font-bold"
+                  className="w-full bg-secondary/30 disabled:opacity-50 disabled:cursor-not-allowed border border-border rounded-xl px-3.5 py-2 text-sm outline-none focus:border-primary transition-all font-bold"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Sonuç Gram
                 </label>
-                <div className="w-full bg-primary/10 border border-primary/20 rounded-xl px-4 py-3 font-black text-primary text-sm h-12 flex items-center justify-center">
+                <div className="w-full bg-primary/10 border border-primary/20 rounded-xl px-3.5 py-2 font-black text-primary text-sm h-9.5 flex items-center justify-center">
                   {form.resultWeight ? `${form.resultWeight} g` : "-"}
                 </div>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
                   Sistem Gramı
                 </label>
-                <div className="w-full bg-secondary/30 border border-border rounded-xl px-4 py-3 font-black text-foreground text-sm h-12 flex items-center justify-center">
+                <div className="w-full bg-secondary/30 border border-border rounded-xl px-3.5 py-2 font-black text-foreground text-sm h-9.5 flex items-center justify-center">
                   {orderInfo && orderInfo.systemWeight !== null ? `${orderInfo.systemWeight} g` : "Tanımsız"}
                 </div>
               </div>
             </div>
 
-            <div className="p-5 bg-linear-to-br from-mds/20 to-orange-500/5 rounded-3xl border border-mds/20 relative overflow-hidden group">
-              <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:scale-110 transition-transform">
-                <Calculator size={64} />
+            <div className="px-4 py-3 bg-linear-to-br from-mds/20 to-orange-500/5 rounded-2xl border border-mds/20 relative overflow-hidden group flex items-center justify-between">
+              <div className="absolute -right-2 top-1/2 -translate-y-1/2 opacity-10 group-hover:scale-110 transition-transform pointer-events-none">
+                <Calculator size={48} />
               </div>
-              <div className="relative z-10">
-                <div className="text-[10px] font-black text-mds uppercase tracking-[0.2em] mb-1">
-                  Has Fire Hesabı
-                </div>
-                <div className="text-4xl font-black text-foreground tabular-nums tracking-tighter">
-                  {form.gold_pure_scrap}{" "}
-                  <span className="text-sm font-light text-muted-foreground ml-1">
-                    gr
-                  </span>
-                </div>
+              <div className="relative z-10 text-[10px] font-black text-mds uppercase tracking-[0.2em]">
+                Has Fire Hesabı
+              </div>
+              <div className="relative z-10 text-2xl font-black text-foreground tabular-nums tracking-tight">
+                {form.gold_pure_scrap}{" "}
+                <span className="text-xs font-light text-muted-foreground ml-0.5">
+                  gr
+                </span>
               </div>
             </div>
 
-            <div className="flex gap-3 pt-4">
+            <div className="flex gap-2.5 pt-1">
               <button
                 onClick={handleSave}
                 disabled={loading}
-                className="flex-1 bg-mds hover:bg-mds/80 text-primary-foreground font-bold py-4 rounded-2xl shadow-xl shadow-mds/20 transition-all flex items-center justify-center gap-2 group active:scale-95"
+                className="flex-1 bg-mds hover:bg-mds/80 text-primary-foreground font-bold py-3 rounded-xl shadow-lg shadow-mds/20 transition-all flex items-center justify-center gap-2 group active:scale-95"
               >
                 <Save
-                  size={20}
-                  className=" transition-transform"
+                  size={18}
+                  className="transition-transform"
                 />
                 <span className="uppercase tracking-widest text-xs">
                   {selectedId ? "Güncelle" : "Kaydet"}
@@ -537,17 +548,17 @@ const FirePopup: React.FC<FirePopupProps> = ({
               </button>
               <button
                 onClick={() => resetForm(true)}
-                className="p-4 bg-secondary hover:bg-secondary/70 rounded-2xl border border-border transition-all text-muted-foreground hover:text-foreground active:scale-95"
+                className="p-3 bg-secondary hover:bg-secondary/70 rounded-xl border border-border transition-all text-muted-foreground hover:text-foreground active:scale-95"
                 title="Sıfırla"
               >
-                <RotateCcw size={20} />
+                <RotateCcw size={18} />
               </button>
             </div>
           </div>
 
           {/* Right Column: History */}
-          <div className="lg:col-span-7 flex flex-col gap-4">
-            <div className="flex items-center justify-between px-2">
+          <div className="lg:col-span-7 flex flex-col gap-4 lg:h-full min-h-0">
+            <div className="shrink-0 flex items-center justify-between px-2">
               <div className="flex items-center gap-2 text-muted-foreground">
                 <History size={16} />
                 <span className="text-[10px] font-bold uppercase tracking-widest">
@@ -561,7 +572,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
               )}
             </div>
 
-            <div className="flex-1 bg-secondary/20 rounded-3xl border border-border overflow-hidden flex flex-col min-h-100">
+            <div className="flex-1 min-h-80 max-h-125 lg:min-h-0 lg:max-h-none bg-secondary/20 rounded-3xl border border-border overflow-hidden flex flex-col">
               {history.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
                   <div className="w-16 h-16 bg-secondary flex items-center justify-center mb-4 rounded-full">
@@ -574,27 +585,48 @@ const FirePopup: React.FC<FirePopupProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-border bg-secondary/30">
-                        <th className="px-6 py-4 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-md">
+                      <tr className="border-b border-border bg-secondary/40">
+                        <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                           Tarih
                         </th>
-                        <th className="px-6 py-4 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                        <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                          Bölüm
+                        </th>
+                        <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                           Giriş / Çıkış
                         </th>
-                        <th className="px-6 py-4 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                        <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                           Sonuç Gram
                         </th>
-                        <th className="px-6 py-4 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                        <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                           Has Fire
                         </th>
-                        <th className="px-6 py-4 text-right"></th>
+                        <th className="px-4 py-3.5 text-right"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {history.map((item) => (
+                      {history.map((item) => {
+                        const areaLabels: Record<string, string> = {
+                          taslama: "Taşlama",
+                          dokum: "Döküm",
+                          döküm: "Döküm",
+                          buzlama: "Buzlama",
+                          kurutiras: "Kuru Tıraş",
+                          cekic: "Çekiç",
+                          cila: "Cila",
+                          tezgah: "Tezgah",
+                          telcekme: "Tel Çekme",
+                          kalite: "Kalite",
+                        };
+                        const displayArea =
+                          areaLabels[item.area_name?.toLowerCase()] ||
+                          item.area_name ||
+                          "-";
+
+                        return (
                         <tr
                           key={item.id}
                           onClick={() => handleEdit(item)}
@@ -604,7 +636,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
                               : "hover:bg-secondary/50 border-transparent"
                           }`}
                         >
-                          <td className="px-6 py-4">
+                          <td className="px-4 py-3.5">
                             <div className="text-xs font-bold text-foreground">
                               {new Date(item.createdAt).toLocaleDateString(
                                 "tr-TR",
@@ -617,7 +649,12 @@ const FirePopup: React.FC<FirePopupProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-6 py-4">
+                          <td className="px-4 py-3.5">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-secondary border border-border text-foreground whitespace-nowrap">
+                              {displayArea}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-mono text-success font-bold">
                                 {item.entry_measurement}
@@ -636,12 +673,12 @@ const FirePopup: React.FC<FirePopupProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-6 py-4">
+                          <td className="px-4 py-3.5">
                             <span className="text-xs font-mono font-bold text-foreground">
                               {item.result_weight ? `${Number(item.result_weight) % 1 === 0 ? item.result_weight : Number(item.result_weight).toFixed(3)} g` : "-"}
                             </span>
                           </td>
-                          <td className="px-6 py-4">
+                          <td className="px-4 py-3.5">
                             <span className="text-sm font-black text-mds tracking-tighter">
                               {item.gold_pure_scrap !== undefined && item.gold_pure_scrap !== null ? (Number(item.gold_pure_scrap) % 1 === 0 ? item.gold_pure_scrap : Number(item.gold_pure_scrap).toFixed(3)) : "-"}{" "}
                               <span className="text-[10px] font-normal text-muted-foreground">
@@ -649,7 +686,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
                               </span>
                             </span>
                           </td>
-                          <td className="px-6 py-4 text-right">
+                          <td className="px-4 py-3.5 text-right">
                             <div
                               className={`p-2 rounded-lg transition-all ${
                                 selectedId === item.id
@@ -661,14 +698,15 @@ const FirePopup: React.FC<FirePopupProps> = ({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               )}
             </div>
 
-            <div className="flex items-start gap-3 p-4 bg-blue-500/5 rounded-2xl border border-blue-500/10">
+            <div className="shrink-0 flex items-start gap-3 p-4 bg-blue-500/5 rounded-2xl border border-blue-500/10">
               <AlertCircle className="text-blue-500 shrink-0" size={18} />
               <p className="text-[10px] text-blue-500/70 font-medium leading-relaxed uppercase">
                 Has fire hesabı otomatik olarak (Giriş - Çıkış) * Ayar / 1000

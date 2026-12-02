@@ -73,6 +73,15 @@ const screens: ScreenCard[] = [
     description: "Buzlama ünitesi parça ölçüm ve süreç takibi.",
   },
   {
+    id: "dokum",
+    title: "Döküm",
+    area: "dokum",
+    section: "atolye",
+    icon: <Droplets size={32} />,
+    color: "from-cyan-500 to-pink-600",
+    description: "Döküm ünitesi parça ölçüm ve süreç takibi.",
+  },
+  {
     id: "cekic",
     title: "Çekiç",
     area: "cekic",

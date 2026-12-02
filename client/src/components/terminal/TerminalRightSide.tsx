@@ -408,7 +408,7 @@ const TerminalRightSide = ({
   };
 
   return (
-    <div className="w-[300px] bg-background border-l border-border p-4 flex flex-col justify-start overflow-y-auto custom-scrollbar">
+    <div className="w-75 bg-background border-l border-border p-4 flex flex-col justify-start overflow-y-auto custom-scrollbar">
       <div className="grid grid-cols-2 gap-4">
         {/* Çekiç - Makine Özel Setup Butonları */}
         {areaName === "cekic" && (
@@ -580,7 +580,7 @@ const TerminalRightSide = ({
           </button>
         )}
 
-        {areaName === "taslama" && (
+        {(areaName === "taslama" || areaName === "dokum") && (
           <button
             onClick={() => handleGuardedAction((opId) => onOpenFireModal(opId))}
             disabled={isOnBreak}
