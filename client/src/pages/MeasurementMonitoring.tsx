@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { 
   Scale, 
   History, 
@@ -13,12 +13,118 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
-  Filter
+  Filter,
+  Columns3,
+  GripVertical
 } from "lucide-react";
 import apiClient from "../lib/api";
 import type { MeasurementRecord } from "../types/mes";
+import { useAuthStore } from "../store/authStore";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+
+type MeasurementColumnKey =
+  | "area_name"
+  | "material_no"
+  | "order_no"
+  | "operator"
+  | "entry_measurement"
+  | "exit_measurement"
+  | "entry_weight_50cm"
+  | "exit_weight_50cm"
+  | "gold_setting"
+  | "weighed_quantity"
+  | "weighed_weight"
+  | "result_weight"
+  | "zimpara_gram"
+  | "gold_pure_scrap";
+
+interface MeasurementColumnConfig {
+  key: MeasurementColumnKey;
+  label: string;
+  width: string;
+  align?: "left" | "center";
+}
+
+const TABLE_COLUMNS: MeasurementColumnConfig[] = [
+  { key: "area_name", label: "Bölüm", width: "100px" },
+  { key: "material_no", label: "Malzeme", width: "140px" },
+  { key: "order_no", label: "Sipariş", width: "110px" },
+  { key: "operator", label: "Operatör", width: "160px" },
+  { key: "entry_measurement", label: "Giriş Ö.", width: "100px" },
+  { key: "exit_measurement", label: "Çıkış Ö.", width: "100px" },
+  { key: "entry_weight_50cm", label: "Giriş (50)", width: "100px", align: "center" },
+  { key: "exit_weight_50cm", label: "Çıkış (50)", width: "100px", align: "center" },
+  { key: "gold_setting", label: "Ayar", width: "80px", align: "center" },
+  { key: "weighed_quantity", label: "Tartılan Ad.", width: "110px", align: "center" },
+  { key: "weighed_weight", label: "Tartılan Gr.", width: "120px", align: "center" },
+  { key: "result_weight", label: "Sonuç Gr.", width: "120px", align: "center" },
+  { key: "zimpara_gram", label: "Zımpara Gr.", width: "120px", align: "center" },
+  { key: "gold_pure_scrap", label: "Has Fire", width: "120px", align: "center" },
+];
+
+const DEFAULT_COLUMN_ORDER: MeasurementColumnKey[] = TABLE_COLUMNS.map((c) => c.key);
+const TABLE_COLUMNS_MAP: Record<MeasurementColumnKey, MeasurementColumnConfig> = TABLE_COLUMNS.reduce(
+  (acc, col) => {
+    acc[col.key] = col;
+    return acc;
+  },
+  {} as Record<MeasurementColumnKey, MeasurementColumnConfig>
+);
+const VALID_COLUMN_KEYS = new Set<MeasurementColumnKey>(DEFAULT_COLUMN_ORDER);
+
+const loadHiddenColumns = (storageKey: string): MeasurementColumnKey[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const filtered = parsed.filter((k): k is MeasurementColumnKey =>
+      VALID_COLUMN_KEYS.has(k as MeasurementColumnKey)
+    );
+    // Tüm sütunların gizli kalmasını engelle
+    return filtered.length >= TABLE_COLUMNS.length ? [] : filtered;
+  } catch {
+    return [];
+  }
+};
+
+const loadColumnOrder = (storageKey: string): MeasurementColumnKey[] => {
+  if (typeof window === "undefined") return DEFAULT_COLUMN_ORDER;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return DEFAULT_COLUMN_ORDER;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_COLUMN_ORDER;
+
+    const seen = new Set<MeasurementColumnKey>();
+    const validOrder: MeasurementColumnKey[] = [];
+    for (const k of parsed) {
+      if (VALID_COLUMN_KEYS.has(k as MeasurementColumnKey) && !seen.has(k as MeasurementColumnKey)) {
+        seen.add(k as MeasurementColumnKey);
+        validOrder.push(k as MeasurementColumnKey);
+      }
+    }
+    // Yeni eklenen sütunlar varsa varsayılan sırayla sona ekle
+    for (const key of DEFAULT_COLUMN_ORDER) {
+      if (!seen.has(key)) {
+        validOrder.push(key);
+      }
+    }
+    return validOrder;
+  } catch {
+    return DEFAULT_COLUMN_ORDER;
+  }
+};
 
 interface MeasureLimits {
   lowerLimit: number;
@@ -27,6 +133,97 @@ interface MeasureLimits {
 }
 
 export default function MeasurementMonitoring() {
+  const { user } = useAuthStore();
+  const userKey = user?.id_dec || "default";
+  const columnStorageKey = `mes_measurements_hidden_columns_${userKey}`;
+  const columnOrderStorageKey = `mes_measurements_column_order_${userKey}`;
+
+  const [hiddenColumns, setHiddenColumns] = useState<MeasurementColumnKey[]>(() =>
+    loadHiddenColumns(columnStorageKey)
+  );
+  const [columnOrder, setColumnOrder] = useState<MeasurementColumnKey[]>(() =>
+    loadColumnOrder(columnOrderStorageKey)
+  );
+  const [draggedColumn, setDraggedColumn] = useState<MeasurementColumnKey | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<MeasurementColumnKey | null>(null);
+
+  useEffect(() => {
+    setHiddenColumns(loadHiddenColumns(columnStorageKey));
+    setColumnOrder(loadColumnOrder(columnOrderStorageKey));
+  }, [columnStorageKey, columnOrderStorageKey]);
+
+  const persistHiddenColumns = (next: MeasurementColumnKey[]) => {
+    setHiddenColumns(next);
+    try {
+      window.localStorage.setItem(columnStorageKey, JSON.stringify(next));
+    } catch {
+      // localStorage erişilemezse sessizce devam et
+    }
+  };
+
+  const persistColumnOrder = (next: MeasurementColumnKey[]) => {
+    setColumnOrder(next);
+    try {
+      window.localStorage.setItem(columnOrderStorageKey, JSON.stringify(next));
+    } catch {
+      // localStorage erişilemezse sessizce devam et
+    }
+  };
+
+  const reorderColumns = (sourceKey: MeasurementColumnKey, targetKey: MeasurementColumnKey) => {
+    if (sourceKey === targetKey) return;
+    const fromIndex = columnOrder.indexOf(sourceKey);
+    const toIndex = columnOrder.indexOf(targetKey);
+    if (fromIndex === -1 || toIndex === -1) return;
+
+    const next = [...columnOrder];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    persistColumnOrder(next);
+  };
+
+  const toggleColumnVisibility = (colKey: MeasurementColumnKey) => {
+    const isCurrentlyHidden = hiddenColumns.includes(colKey);
+    if (!isCurrentlyHidden) {
+      const remainingVisible = TABLE_COLUMNS.length - hiddenColumns.length;
+      if (remainingVisible <= 1) {
+        toast.warning("Tabloda en az bir sütun görünür olmalıdır.");
+        return;
+      }
+      if (activeFilterColumn === colKey) {
+        setActiveFilterColumn(null);
+      }
+      persistHiddenColumns([...hiddenColumns, colKey]);
+    } else {
+      persistHiddenColumns(hiddenColumns.filter((k) => k !== colKey));
+    }
+  };
+
+  const resetColumnSettings = () => {
+    persistHiddenColumns([]);
+    persistColumnOrder(DEFAULT_COLUMN_ORDER);
+  };
+
+  const isCustomColumnOrder = useMemo(
+    () => columnOrder.some((key, idx) => key !== DEFAULT_COLUMN_ORDER[idx]),
+    [columnOrder]
+  );
+
+  const orderedColumns = useMemo(
+    () => columnOrder.map((key) => TABLE_COLUMNS_MAP[key]).filter(Boolean),
+    [columnOrder]
+  );
+
+  const visibleColumns = useMemo(
+    () => orderedColumns.filter((col) => !hiddenColumns.includes(col.key)),
+    [orderedColumns, hiddenColumns]
+  );
+
+  const gridTemplateColumns = useMemo(
+    () => visibleColumns.map((col) => col.width).join(" "),
+    [visibleColumns]
+  );
+
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const formatWeight = (val: number | null | undefined) => {
     if (val === null || val === undefined) return "-";
@@ -54,21 +251,7 @@ export default function MeasurementMonitoring() {
   const [selectedRowIds, setSelectedRowIds] = useState<number[]>([]);
 
   // Column Filters State
-  const [columnFilters, setColumnFilters] = useState<{
-    area_name: string;
-    material_no: string;
-    order_no: string;
-    operator: string;
-    entry_measurement: string;
-    exit_measurement: string;
-    entry_weight_50cm: string;
-    exit_weight_50cm: string;
-    gold_setting: string;
-    weighed_quantity: string;
-    weighed_weight: string;
-    result_weight: string;
-    gold_pure_scrap: string;
-  }>({
+  const [columnFilters, setColumnFilters] = useState<Record<MeasurementColumnKey, string>>({
     area_name: "",
     material_no: "",
     order_no: "",
@@ -81,6 +264,7 @@ export default function MeasurementMonitoring() {
     weighed_quantity: "",
     weighed_weight: "",
     result_weight: "",
+    zimpara_gram: "",
     gold_pure_scrap: "",
   });
 
@@ -105,6 +289,7 @@ export default function MeasurementMonitoring() {
       weighed_quantity: "",
       weighed_weight: "",
       result_weight: "",
+      zimpara_gram: "",
       gold_pure_scrap: "",
     });
     setGlobalFilter("");
@@ -234,6 +419,7 @@ export default function MeasurementMonitoring() {
       if (columnFilters.weighed_quantity && String(row.weighed_quantity ?? "").indexOf(columnFilters.weighed_quantity) === -1) return false;
       if (columnFilters.weighed_weight && String(row.weighed_weight ?? "").indexOf(columnFilters.weighed_weight) === -1) return false;
       if (columnFilters.result_weight && String(row.result_weight ?? "").indexOf(columnFilters.result_weight) === -1) return false;
+      if (columnFilters.zimpara_gram && String(row.zimpara_gram ?? "").indexOf(columnFilters.zimpara_gram) === -1) return false;
       if (columnFilters.gold_pure_scrap && String(row.gold_pure_scrap ?? "").indexOf(columnFilters.gold_pure_scrap) === -1) return false;
 
       // 3. Genel Tablo İçi Arama (Global Search)
@@ -254,6 +440,7 @@ export default function MeasurementMonitoring() {
           (row.weighed_quantity !== null && String(row.weighed_quantity).includes(term)) ||
           (row.weighed_weight !== null && String(row.weighed_weight).includes(term)) ||
           (row.result_weight !== null && String(row.result_weight).includes(term)) ||
+          (row.zimpara_gram !== null && row.zimpara_gram !== undefined && String(row.zimpara_gram).includes(term)) ||
           (row.gold_pure_scrap !== null && String(row.gold_pure_scrap).includes(term));
 
         if (!match) return false;
@@ -297,12 +484,64 @@ export default function MeasurementMonitoring() {
     const filterVal = columnFilters[field];
     const isActive = filterVal.trim() !== "";
     const isOpen = activeFilterColumn === field;
+    const isDragging = draggedColumn === field;
+    const isDragTarget = dragOverColumn === field && draggedColumn !== null && draggedColumn !== field;
 
     return (
-      <div className={cn("relative flex items-center gap-1 group select-none", align === "center" && "justify-center")}>
+      <div
+        draggable={!isOpen}
+        onDragStart={(e) => {
+          if (isOpen) {
+            e.preventDefault();
+            return;
+          }
+          setDraggedColumn(field);
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", field);
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (draggedColumn && draggedColumn !== field && dragOverColumn !== field) {
+            setDragOverColumn(field);
+          }
+        }}
+        onDragLeave={() => {
+          if (dragOverColumn === field) {
+            setDragOverColumn(null);
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const sourceKey = (draggedColumn || e.dataTransfer.getData("text/plain")) as MeasurementColumnKey;
+          if (sourceKey && VALID_COLUMN_KEYS.has(sourceKey)) {
+            reorderColumns(sourceKey, field);
+          }
+          setDraggedColumn(null);
+          setDragOverColumn(null);
+        }}
+        onDragEnd={() => {
+          setDraggedColumn(null);
+          setDragOverColumn(null);
+        }}
+        className={cn(
+          "relative flex items-center gap-1 group select-none rounded-md px-1 -mx-1 py-0.5 transition-all",
+          align === "center" && "justify-center",
+          !isOpen && "cursor-grab active:cursor-grabbing",
+          isDragging && "opacity-40 scale-95",
+          isDragTarget && "bg-primary/15 ring-1 ring-primary text-primary"
+        )}
+        title="Sütun sırasını değiştirmek için sürükleyin"
+      >
+        <GripVertical
+          size={11}
+          className="shrink-0 opacity-30 group-hover:opacity-80 transition-opacity"
+        />
         <span className="truncate">{label}</span>
         <button
           type="button"
+          draggable={false}
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             setActiveFilterColumn(isOpen ? null : field);
@@ -324,9 +563,11 @@ export default function MeasurementMonitoring() {
         {/* POPOVER DROPDOWN */}
         {isOpen && (
           <div 
-            className="absolute top-full mt-1.5 z-50 w-48 p-2.5 bg-card border border-border rounded-xl shadow-xl text-foreground font-normal normal-case animate-in fade-in zoom-in-95 duration-150"
+            className="absolute top-full mt-1.5 z-50 w-48 p-2.5 bg-card border border-border rounded-xl shadow-xl text-foreground font-normal normal-case animate-in fade-in zoom-in-95 duration-150 cursor-default"
             style={{ left: align === "center" ? "50%" : "0", transform: align === "center" ? "translateX(-50%)" : "none" }}
             onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDragStart={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">{label} Filtrele</span>
@@ -644,7 +885,7 @@ export default function MeasurementMonitoring() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
               {searchedMaterial && (
                 <div className="relative">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -668,6 +909,114 @@ export default function MeasurementMonitoring() {
                 </div>
               )}
 
+              {/* Sütun Görünürlük & Sıralama Ayarları */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className={cn(
+                      "h-8 px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs",
+                      hiddenColumns.length > 0 || isCustomColumnOrder
+                        ? "bg-primary/10 border-primary/30 text-primary hover:bg-primary/20"
+                        : "bg-background border-border text-muted-foreground hover:text-foreground hover:bg-secondary/50"
+                    )}
+                    title="Tablo sütunlarını gizleyin veya sürükleyerek sıralayın"
+                  >
+                    <Columns3 size={14} />
+                    <span>Sütunlar</span>
+                    {hiddenColumns.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-black leading-none">
+                        {visibleColumns.length}/{TABLE_COLUMNS.length}
+                      </span>
+                    )}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-60 p-1.5">
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <DropdownMenuLabel className="p-0 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
+                      Sütunlar (Sürükle-Bırak)
+                    </DropdownMenuLabel>
+                    {(hiddenColumns.length > 0 || isCustomColumnOrder) && (
+                      <button
+                        type="button"
+                        onClick={resetColumnSettings}
+                        className="text-[10px] font-bold text-primary hover:underline cursor-pointer"
+                      >
+                        Varsayılana Dön
+                      </button>
+                    )}
+                  </div>
+                  <DropdownMenuSeparator />
+                  <div className="max-h-72 overflow-y-auto space-y-0.5">
+                    {orderedColumns.map((col) => {
+                      const isVisible = !hiddenColumns.includes(col.key);
+                      const isLastVisible = isVisible && visibleColumns.length <= 1;
+                      const isDragging = draggedColumn === col.key;
+                      const isDragTarget =
+                        dragOverColumn === col.key && draggedColumn !== null && draggedColumn !== col.key;
+
+                      return (
+                        <div
+                          key={col.key}
+                          draggable
+                          onDragStart={(e) => {
+                            setDraggedColumn(col.key);
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", col.key);
+                          }}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            if (draggedColumn && draggedColumn !== col.key && dragOverColumn !== col.key) {
+                              setDragOverColumn(col.key);
+                            }
+                          }}
+                          onDragLeave={() => {
+                            if (dragOverColumn === col.key) {
+                              setDragOverColumn(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const sourceKey = (draggedColumn || e.dataTransfer.getData("text/plain")) as MeasurementColumnKey;
+                            if (sourceKey && VALID_COLUMN_KEYS.has(sourceKey)) {
+                              reorderColumns(sourceKey, col.key);
+                            }
+                            setDraggedColumn(null);
+                            setDragOverColumn(null);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedColumn(null);
+                            setDragOverColumn(null);
+                          }}
+                          className={cn(
+                            "flex items-center rounded-md transition-all",
+                            isDragging && "opacity-40",
+                            isDragTarget && "bg-primary/15 ring-1 ring-primary"
+                          )}
+                        >
+                          <div
+                            className="pl-1.5 pr-0.5 py-1 text-muted-foreground/50 hover:text-foreground cursor-grab active:cursor-grabbing shrink-0"
+                            title="Sıralamak için sürükleyin"
+                          >
+                            <GripVertical size={12} />
+                          </div>
+                          <DropdownMenuCheckboxItem
+                            checked={isVisible}
+                            disabled={isLastVisible}
+                            onSelect={(e) => e.preventDefault()}
+                            onCheckedChange={() => toggleColumnVisibility(col.key)}
+                            className="flex-1 text-xs font-semibold cursor-pointer"
+                          >
+                            {col.label}
+                          </DropdownMenuCheckboxItem>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
               {hasActiveColumnFilter && (
                 <button
                   onClick={clearAllColumnFilters}
@@ -685,23 +1034,18 @@ export default function MeasurementMonitoring() {
 
           <div className="grow border border-border rounded-xl overflow-hidden flex flex-col bg-secondary/5 min-h-0">
             {/* Scrollable Table Area (Both vertical and horizontal scroll handled here) */}
-            <div className="flex-1 overflow-auto custom-scrollbar relative min-h-0">
-              <div className="min-w-365kucul flex flex-col">
+            <div ref={scrollRef} className="flex-1 overflow-auto custom-scrollbar relative min-h-0">
+              <div className="min-w-fit flex flex-col">
                 {/* TABLE HEADER (Sticky at the top of scroll container) */}
-                <div className="grid gap-2 p-3 border-b border-border bg-secondary text-[10px] font-black uppercase tracking-wider text-muted-foreground shrink-0 select-none sticky top-0 z-10 shadow-xs" style={{ gridTemplateColumns: "100px 140px 110px 160px 100px 100px 100px 100px 80px 110px 120px 120px 120px" }}>
-                  {renderHeaderCell("Bölüm", "area_name")}
-                  {renderHeaderCell("Malzeme", "material_no")}
-                  {renderHeaderCell("Sipariş", "order_no")}
-                  {renderHeaderCell("Operatör", "operator")}
-                  {renderHeaderCell("Giriş Ö.", "entry_measurement")}
-                  {renderHeaderCell("Çıkış Ö.", "exit_measurement")}
-                  {renderHeaderCell("Giriş (50)", "entry_weight_50cm", "center")}
-                  {renderHeaderCell("Çıkış (50)", "exit_weight_50cm", "center")}
-                  {renderHeaderCell("Ayar", "gold_setting", "center")}
-                  {renderHeaderCell("Tartılan Ad.", "weighed_quantity", "center")}
-                  {renderHeaderCell("Tartılan Gr.", "weighed_weight", "center")}
-                  {renderHeaderCell("Sonuç Gr.", "result_weight", "center")}
-                  {renderHeaderCell("Has Fire", "gold_pure_scrap", "center")}
+                <div
+                  className="grid gap-2 p-3 border-b border-border bg-secondary text-[10px] font-black uppercase tracking-wider text-muted-foreground shrink-0 select-none sticky top-0 z-10 shadow-xs"
+                  style={{ gridTemplateColumns }}
+                >
+                  {visibleColumns.map((col) => (
+                    <React.Fragment key={col.key}>
+                      {renderHeaderCell(col.label, col.key, col.align)}
+                    </React.Fragment>
+                  ))}
                 </div>
 
                 {/* TABLE BODY (Grows inside the scrollable container) */}
@@ -722,6 +1066,103 @@ export default function MeasurementMonitoring() {
                         ? row.exit_weight_50cm < limits.lowerLimit || row.exit_weight_50cm > limits.upperLimit
                         : false;
 
+                      const renderRowCell = (colKey: MeasurementColumnKey) => {
+                        switch (colKey) {
+                          case "area_name":
+                            return (
+                              <div className="flex items-center uppercase tracking-wider text-muted-foreground text-[10px] min-w-0">
+                                <div className="w-1.5 h-1.5 rounded-full bg-primary/70 mr-1.5 shrink-0" />
+                                <span className="truncate">{row.area_name}</span>
+                              </div>
+                            );
+                          case "material_no":
+                            return (
+                              <div className="flex items-center text-primary min-w-0">
+                                <span className="truncate">{row.material_no}</span>
+                              </div>
+                            );
+                          case "order_no":
+                            return (
+                              <div className="flex items-center gap-0.5 min-w-0">
+                                <Hash size={9} className="opacity-40 animate-pulse shrink-0" />
+                                <span className="truncate">{row.order_no}</span>
+                              </div>
+                            );
+                          case "operator":
+                            return (
+                              <div className="flex items-center gap-0.5 min-w-0 opacity-80">
+                                <User size={9} className="opacity-40 shrink-0" />
+                                <span className="truncate">
+                                  {row.OperatorDetail
+                                    ? `${row.OperatorDetail.name} ${row.OperatorDetail.surname}`
+                                    : row.operator}
+                                </span>
+                              </div>
+                            );
+                          case "entry_measurement":
+                            return (
+                              <div className="flex items-center truncate">
+                                {row.entry_measurement || "-"}
+                              </div>
+                            );
+                          case "exit_measurement":
+                            return (
+                              <div className="flex items-center truncate">
+                                {row.exit_measurement || "-"}
+                              </div>
+                            );
+                          case "entry_weight_50cm":
+                            return (
+                              <div className="flex items-center justify-center text-amber-500">
+                                {formatWeight(row.entry_weight_50cm)}
+                              </div>
+                            );
+                          case "exit_weight_50cm":
+                            return (
+                              <div className={cn("flex items-center justify-center", isOutOfRange ? "text-destructive font-black" : "text-amber-500")}>
+                                {row.exit_weight_50cm ? formatWeight(row.exit_weight_50cm) : "-"}
+                                {isOutOfRange && " ⚠️"}
+                              </div>
+                            );
+                          case "gold_setting":
+                            return (
+                              <div className="flex items-center justify-center text-foreground/80">
+                                {row.gold_setting ? `${row.gold_setting}K` : "-"}
+                              </div>
+                            );
+                          case "weighed_quantity":
+                            return (
+                              <div className="flex items-center justify-center text-foreground/80">
+                                {row.weighed_quantity || "-"}
+                              </div>
+                            );
+                          case "weighed_weight":
+                            return (
+                              <div className="flex items-center justify-center text-primary">
+                                {formatWeight(row.weighed_weight)}
+                              </div>
+                            );
+                          case "result_weight":
+                            return (
+                              <div className="flex items-center justify-center text-primary">
+                                {formatWeight(row.result_weight)}
+                              </div>
+                            );
+                          case "zimpara_gram":
+                            return (
+                              <div className="flex items-center justify-center text-primary">
+                                {formatWeight(row.zimpara_gram)}
+                              </div>
+                            );
+                          case "gold_pure_scrap":
+                            return (
+                              <div className="flex items-center justify-center text-amber-500">
+                                {formatWeight(row.gold_pure_scrap)}
+                              </div>
+                            );
+                        }
+                      };
+
                       return (
                         <div
                           key={row.id}
@@ -740,73 +1181,16 @@ export default function MeasurementMonitoring() {
                                 ? "bg-destructive/5 border-destructive/30 hover:border-destructive/60 text-destructive"
                                 : "bg-background border-border hover:border-primary/50 text-foreground"
                           )}
-                          style={{ gridTemplateColumns: "100px 140px 110px 160px 100px 100px 100px 100px 80px 110px 120px 120px 120px" }}
+                          style={{ gridTemplateColumns }}
                         >
-                          {/* İstasyon Adı */}
-                          <div className="flex items-center uppercase tracking-wider text-muted-foreground text-[10px] min-w-0">
-                            <div className="w-1.5 h-1.5 rounded-full bg-primary/70 mr-1.5 shrink-0" />
-                            <span className="truncate">{row.area_name}</span>
-                          </div>
-                          
-                          {/* Malzeme Kodu */}
-                          <div className="flex items-center text-primary min-w-0">
-                            <span className="truncate">{row.material_no}</span>
-                          </div>
-                          
-                          <div className="flex items-center gap-0.5 min-w-0">
-                            <Hash size={9} className="opacity-40 animate-pulse shrink-0" />
-                            <span className="truncate">{row.order_no}</span>
-                          </div>
-                          
-                          <div className="flex items-center gap-0.5 min-w-0 opacity-80">
-                            <User size={9} className="opacity-40 shrink-0" />
-                            <span className="truncate">
-                              {row.OperatorDetail 
-                                ? `${row.OperatorDetail.name} ${row.OperatorDetail.surname}`
-                                : row.operator}
-                            </span>
-                          </div>
-                          
-                          <div className="flex items-center truncate">
-                            {row.entry_measurement || "-"}
-                          </div>
-                          
-                          <div className="flex items-center truncate">
-                            {row.exit_measurement || "-"}
-                          </div>
-                          
-                          <div className="flex items-center justify-center text-amber-500">
-                            {formatWeight(row.entry_weight_50cm)}
-                          </div>
-                          
-                          <div className={cn("flex items-center justify-center", isOutOfRange ? "text-destructive font-black" : "text-amber-500")}>
-                            {row.exit_weight_50cm ? formatWeight(row.exit_weight_50cm) : "-"}
-                            {isOutOfRange && " ⚠️"}
-                          </div>
-
-                          {/* Fire Sütunları */}
-                          <div className="flex items-center justify-center text-foreground/80">
-                            {row.gold_setting ? `${row.gold_setting}K` : "-"}
-                          </div>
-
-                          <div className="flex items-center justify-center text-foreground/80">
-                            {row.weighed_quantity || "-"}
-                          </div>
-
-                          <div className="flex items-center justify-center text-primary">
-                            {formatWeight(row.weighed_weight)}
-                          </div>
-
-                          <div className="flex items-center justify-center text-primary">
-                            {formatWeight(row.result_weight)}
-                          </div>
-
-                          <div className="flex items-center justify-center text-amber-500">
-                            {formatWeight(row.gold_pure_scrap)}
-                          </div>
+                          {visibleColumns.map((col) => (
+                            <React.Fragment key={col.key}>
+                              {renderRowCell(col.key)}
+                            </React.Fragment>
+                          ))}
                           
                           {/* Açıklama ve Tarih Alt Bilgisi */}
-                          <div className="mt-1 pt-1.5 border-t border-border/30 text-[10px] text-muted-foreground flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1" style={{ gridColumn: "span 13 / span 13" }}>
+                          <div className="mt-1 pt-1.5 border-t border-border/30 text-[10px] text-muted-foreground flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1" style={{ gridColumn: "1 / -1" }}>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Info size={10} className="mt-0.5 shrink-0" />
                               <span>{row.description || "Açıklama bulunmuyor."}</span>

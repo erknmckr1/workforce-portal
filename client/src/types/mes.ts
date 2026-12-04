@@ -30,6 +30,7 @@ export interface MeasurementRecord {
   weighed_quantity?: number;
   weighed_weight?: number;
   result_weight?: number;
+  zimpara_gram?: number | null;
 }
 
 export interface MesMachine {
