@@ -99,6 +99,13 @@ export const ensureApplicationSchema = async () => {
     });
     console.log("Schema updated: measurements.result_weight");
   }
+  if (!measureColumns["zimpara_gram"]) {
+    await queryInterface.addColumn("measurements", "zimpara_gram", {
+      type: DataTypes.FLOAT,
+      allowNull: true,
+    });
+    console.log("Schema updated: measurements.zimpara_gram");
+  }
 
   // Migration for mes_parti_logs table
   try {

@@ -24,6 +24,7 @@ export class Measurement extends Model {
   public weighed_quantity!: number | null;
   public weighed_weight!: number | null;
   public result_weight!: number | null;
+  public zimpara_gram!: number | null;
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
 }
@@ -116,6 +117,10 @@ Measurement.init(
       allowNull: true,
     },
     result_weight: {
+      type: DataTypes.FLOAT,
+      allowNull: true,
+    },
+    zimpara_gram: {
       type: DataTypes.FLOAT,
       allowNull: true,
     },

@@ -104,6 +104,7 @@ const DATASETS: DatasetConfig[] = [
       { key: "weighed_quantity", label: "Tartılan Adet" },
       { key: "weighed_weight", label: "Tartılan Ağırlık" },
       { key: "result_weight", label: "Sonuç Ağırlık" },
+      { key: "zimpara_gram", label: "Zımpara Gram" },
       { key: "description", label: "Açıklama" },
     ],
   },

@@ -1137,44 +1137,151 @@ export const getScrapMeasurements = async (req: Request, res: Response) => {
   }
 };
 
-// Arka planda tolerans kontrolü yapıp gerekirse uyarı e-postası gönderen yardımcı fonksiyon
-const checkToleranceAndSendEmail = async (orderId: string, resultGram: number) => {
+const toSafeFloat = (val: unknown, decimals = 4): number | null => {
+  if (val === null || val === undefined || val === "") return null;
+  const num = typeof val === "number" ? val : parseFloat(String(val));
+  if (isNaN(num)) return null;
+  return parseFloat(num.toFixed(decimals));
+};
+
+type ScrapExitParseResult =
+  | {
+      ok: true;
+      exitMeasurement: string | null;
+      weighedQty: number | null;
+      weighedWt: number | null;
+      calculatedWeight: number | null;
+    }
+  | {
+      ok: false;
+      message: string;
+    };
+
+// Fire / ölçüm çıkış verisini ayıklar, tartım alanlarını doğrular ve birim gramajı hesaplar
+const parseScrapExitData = (formState: any): ScrapExitParseResult => {
+  const rawExit = formState?.exitGramage;
+  const exitMeasurement =
+    rawExit !== null &&
+    rawExit !== undefined &&
+    String(rawExit).trim() !== "" &&
+    String(rawExit).trim() !== "0"
+      ? String(rawExit).trim()
+      : null;
+
+  if (!exitMeasurement) {
+    return {
+      ok: true,
+      exitMeasurement: null,
+      weighedQty: null,
+      weighedWt: null,
+      calculatedWeight: null,
+    };
+  }
+
+  const weighedQty = parseInt(formState.weighedQuantity, 10);
+  const weighedWt = toSafeFloat(formState.weighedWeight, 4);
+
+  if (isNaN(weighedQty) || weighedQty <= 0 || weighedWt === null || weighedWt <= 0) {
+    return {
+      ok: false,
+      message:
+        "Tartılan Adet ve Tartılan Gram alanları doldurulmalıdır ve sıfırdan büyük olmalıdır.",
+    };
+  }
+
+  const calculatedWeight = toSafeFloat(weighedWt / weighedQty, 4);
+  if (calculatedWeight === null) {
+    return {
+      ok: false,
+      message: "Sonuç gramaj hesaplanamadı.",
+    };
+  }
+
+  return {
+    ok: true,
+    exitMeasurement,
+    weighedQty,
+    weighedWt,
+    calculatedWeight,
+  };
+};
+
+interface ScrapToleranceResult {
+  materialNo: string;
+  measureStatus: string | null;
+  warningPayload: {
+    orderId: string;
+    materialNo: string;
+    systemGram: number;
+    calculatedWeight: number;
+    percentDiff: number;
+  } | null;
+}
+
+// SAP malzeme kodunu çözer ve çıkış gramajı varsa ±%5 tolerans kontrolü yapar
+const evaluateScrapTolerance = async (
+  orderId: string,
+  calculatedWeight: number | null,
+  fallbackStatus: string | null = null,
+): Promise<ScrapToleranceResult> => {
+  let materialNo = "";
+  let measureStatus: string | null = fallbackStatus;
+  let warningPayload: ScrapToleranceResult["warningPayload"] = null;
+
   try {
     const sapOrder = await SapOrder.findOne({ where: { ORDER_ID: orderId } });
-    if (!sapOrder) return;
+    materialNo = sapOrder ? sapOrder.MATERIAL_NO : "";
 
-    const materialNo = sapOrder.MATERIAL_NO;
-    const results: any[] = await sequelize.query(
-      `
-      SELECT weight_50cm 
-      FROM mes.dbo.zincir_50cm_gr 
-      WHERE materialCode = :materialNo
-      `,
-      {
-        replacements: { materialNo },
-        type: QueryTypes.SELECT
-      }
-    );
+    if (calculatedWeight !== null && materialNo) {
+      const results: Array<{ weight_50cm: string | number }> = await sequelize.query(
+        `
+        SELECT weight_50cm 
+        FROM mes.dbo.zincir_50cm_gr 
+        WHERE materialCode = :materialNo
+        `,
+        {
+          replacements: { materialNo },
+          type: QueryTypes.SELECT,
+        },
+      );
 
-    if (results && results.length > 0) {
-      const systemGram = parseFloat(results[0].weight_50cm);
-      if (!isNaN(systemGram) && systemGram > 0) {
-        const percentDiff = ((resultGram - systemGram) / systemGram) * 100;
-        if (Math.abs(percentDiff) > 5) {
-          await sendScrapWeightWarningEmail(orderId, materialNo, systemGram, resultGram, percentDiff);
+      if (results && results.length > 0) {
+        const systemGram = parseFloat(String(results[0].weight_50cm));
+        if (!isNaN(systemGram) && systemGram > 0) {
+          const percentDiff = ((calculatedWeight - systemGram) / systemGram) * 100;
+          if (Math.abs(percentDiff) > 5) {
+            measureStatus = "2";
+            warningPayload = {
+              orderId,
+              materialNo,
+              systemGram,
+              calculatedWeight,
+              percentDiff,
+            };
+          } else {
+            measureStatus = "1";
+          }
         }
       }
     }
   } catch (err) {
-    console.error("checkToleranceAndSendEmail Hatası:", err);
+    console.error("Tolerans kontrolü sırasında hata:", err);
   }
+
+  return { materialNo, measureStatus, warningPayload };
 };
 
-const toSafeFloat = (val: any, decimals = 4): number | null => {
-  if (val === null || val === undefined || val === "") return null;
-  const num = typeof val === "number" ? val : parseFloat(val);
-  if (isNaN(num)) return null;
-  return parseFloat(num.toFixed(decimals));
+const notifyScrapToleranceWarning = (
+  warningPayload: ScrapToleranceResult["warningPayload"],
+) => {
+  if (!warningPayload) return;
+  sendScrapWeightWarningEmail(
+    warningPayload.orderId,
+    warningPayload.materialNo,
+    warningPayload.systemGram,
+    warningPayload.calculatedWeight,
+    warningPayload.percentDiff,
+  ).catch((err) => console.error("Uyarı e-postası gönderilirken hata:", err));
 };
 
 export const submitScrapMeasurement = async (req: Request, res: Response) => {
@@ -1189,69 +1296,29 @@ export const submitScrapMeasurement = async (req: Request, res: Response) => {
       });
     }
 
-    const exitMeasurement = formState.exitGramage !== null && formState.exitGramage !== undefined && String(formState.exitGramage).trim() !== "" && String(formState.exitGramage).trim() !== "0"
-      ? String(formState.exitGramage).trim()
-      : null;
-
-    let weighedQty: number | null = null;
-    let weighedWt: number | null = null;
-    let resultWeight: number | null = null;
-
-    if (exitMeasurement) {
-      weighedQty = parseInt(formState.weighedQuantity);
-      weighedWt = toSafeFloat(formState.weighedWeight, 4);
-      if (isNaN(weighedQty) || weighedQty <= 0 || weighedWt === null || weighedWt <= 0) {
-        return res.status(400).json({
-          message: "Tartılan Adet ve Tartılan Gram alanları doldurulmalıdır ve sıfırdan büyük olmalıdır.",
-        });
-      }
-      resultWeight = toSafeFloat(weighedWt / weighedQty, 4);
+    const exitData = parseScrapExitData(formState);
+    if (!exitData.ok) {
+      return res.status(400).json({ message: exitData.message });
     }
 
-    // SapOrder üzerinden material_no çözme
-    const sapOrder = await SapOrder.findOne({ where: { ORDER_ID: formState.orderId } });
-    const materialNo = sapOrder ? sapOrder.MATERIAL_NO : "";
+    const { exitMeasurement, weighedQty, weighedWt, calculatedWeight } = exitData;
+    const { materialNo, measureStatus, warningPayload } = await evaluateScrapTolerance(
+      formState.orderId,
+      calculatedWeight,
+      null,
+    );
 
-    // Tolerans kontrolü ve measure_status belirleme
-    let measureStatus: string | null = null;
-    if (exitMeasurement && resultWeight) {
-      try {
-        if (sapOrder) {
-          const results: any[] = await sequelize.query(
-            `
-            SELECT weight_50cm 
-            FROM mes.dbo.zincir_50cm_gr 
-            WHERE materialCode = :materialNo
-            `,
-            {
-              replacements: { materialNo },
-              type: QueryTypes.SELECT
-            }
-          );
-          if (results && results.length > 0) {
-            const systemGram = parseFloat(results[0].weight_50cm);
-            if (!isNaN(systemGram) && systemGram > 0) {
-              const percentDiff = ((resultWeight - systemGram) / systemGram) * 100;
-              if (Math.abs(percentDiff) > 5) {
-                measureStatus = "2";
-                await sendScrapWeightWarningEmail(formState.orderId, materialNo, systemGram, resultWeight, percentDiff);
-              } else {
-                measureStatus = "1";
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error("submitScrapMeasurement Tolerance Check Error:", err);
-      }
-    }
+    const isDokum = String(areaName || "").trim().toLowerCase() === "dokum";
 
     const newMeasurement = await Measurement.create({
       order_no: formState.orderId,
       material_no: materialNo,
       operator: user_id,
       area_name: areaName,
-      entry_measurement: formState.entryGramage !== null && formState.entryGramage !== undefined ? String(formState.entryGramage) : null,
+      entry_measurement:
+        formState.entryGramage !== null && formState.entryGramage !== undefined
+          ? String(formState.entryGramage)
+          : null,
       exit_measurement: exitMeasurement,
       entry_weight_50cm: null,
       exit_weight_50cm: null,
@@ -1263,9 +1330,12 @@ export const submitScrapMeasurement = async (req: Request, res: Response) => {
       measurement_diff: toSafeFloat(formState.diffirence, 4) || 0,
       weighed_quantity: weighedQty,
       weighed_weight: weighedWt,
-      result_weight: resultWeight,
+      result_weight: isDokum ? null : calculatedWeight, // daha sonra reaksiyon alınacak
+      zimpara_gram: isDokum ? calculatedWeight : null,
       measure_status: measureStatus,
     });
+
+    notifyScrapToleranceWarning(warningPayload);
 
     return res.status(200).json(newMeasurement);
   } catch (error) {
@@ -1285,76 +1355,47 @@ export const updateScrapMeasurement = async (req: Request, res: Response) => {
         .json({ message: "Güncellenecek kayıt bulunamadı." });
     }
 
-    const exitMeasurement = formState.exitGramage !== null && formState.exitGramage !== undefined && String(formState.exitGramage).trim() !== "" && String(formState.exitGramage).trim() !== "0"
-      ? String(formState.exitGramage).trim()
-      : null;
-
-    let weighedQty: number | null = null;
-    let weighedWt: number | null = null;
-    let resultWeight: number | null = null;
-    let measureStatus: string | null = measurement.measure_status;
-
-    if (exitMeasurement) {
-      weighedQty = parseInt(formState.weighedQuantity);
-      weighedWt = toSafeFloat(formState.weighedWeight, 4);
-      if (isNaN(weighedQty) || weighedQty <= 0 || weighedWt === null || weighedWt <= 0) {
-        return res.status(400).json({
-          message: "Tartılan Adet ve Tartılan Gram alanları doldurulmalıdır ve sıfırdan büyük olmalıdır.",
-        });
-      }
-      resultWeight = toSafeFloat(weighedWt / weighedQty, 4);
-      if (resultWeight === null) {
-        return res.status(400).json({
-          message: "Sonuç gramaj hesaplanamadı.",
-        });
-      }
-
-      // Tolerans kontrolü ve measure_status belirleme
-      try {
-        const sapOrder = await SapOrder.findOne({ where: { ORDER_ID: measurement.order_no } });
-        if (sapOrder) {
-          const materialNo = sapOrder.MATERIAL_NO;
-          const results: any[] = await sequelize.query(
-            `
-            SELECT weight_50cm 
-            FROM mes.dbo.zincir_50cm_gr 
-            WHERE materialCode = :materialNo
-            `,
-            {
-              replacements: { materialNo },
-              type: QueryTypes.SELECT
-            }
-          );
-          if (results && results.length > 0) {
-            const systemGram = parseFloat(results[0].weight_50cm);
-            if (!isNaN(systemGram) && systemGram > 0) {
-              const percentDiff = ((resultWeight - systemGram) / systemGram) * 100;
-              if (Math.abs(percentDiff) > 5) {
-                measureStatus = "2";
-                await sendScrapWeightWarningEmail(measurement.order_no, materialNo, systemGram, resultWeight, percentDiff);
-              } else {
-                measureStatus = "1";
-              }
-            }
-          }
-        }
-      } catch (err) {
-        console.error("Tolerans kontrolü sırasında hata:", err);
-      }
+    const exitData = parseScrapExitData(formState);
+    if (!exitData.ok) {
+      return res.status(400).json({ message: exitData.message });
     }
 
+    const { exitMeasurement, weighedQty, weighedWt, calculatedWeight } = exitData;
+
+    let measureStatus: string | null = measurement.measure_status;
+    let warningPayload: ScrapToleranceResult["warningPayload"] = null;
+
+    if (exitMeasurement) {
+      const toleranceResult = await evaluateScrapTolerance(
+        measurement.order_no,
+        calculatedWeight,
+        measurement.measure_status,
+      );
+      measureStatus = toleranceResult.measureStatus;
+      warningPayload = toleranceResult.warningPayload;
+    }
+
+    const isDokum =
+      String(measurement.area_name || "").trim().toLowerCase() === "dokum";
+
     await measurement.update({
-      entry_measurement: formState.entryGramage !== null && formState.entryGramage !== undefined ? String(formState.entryGramage) : null,
+      entry_measurement:
+        formState.entryGramage !== null && formState.entryGramage !== undefined
+          ? String(formState.entryGramage)
+          : null,
       exit_measurement: exitMeasurement,
       gold_setting: toSafeFloat(formState.goldSetting, 4) || 0,
       gold_pure_scrap: toSafeFloat(formState.gold_pure_scrap, 4) || 0,
       measurement_diff: toSafeFloat(formState.diffirence, 4) || 0,
       weighed_quantity: weighedQty,
       weighed_weight: weighedWt,
-      result_weight: resultWeight,
+      result_weight: isDokum ? measurement.result_weight : calculatedWeight,
+      zimpara_gram: isDokum ? calculatedWeight : measurement.zimpara_gram,
       measurement_package: weighedQty,
       measure_status: measureStatus,
     });
+
+    notifyScrapToleranceWarning(warningPayload);
 
     return res.status(200).json({ message: "Kayıt güncellendi." });
   } catch (error) {

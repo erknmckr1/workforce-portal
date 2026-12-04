@@ -26,6 +26,7 @@ interface ScrapMeasurement {
   weighed_quantity?: number;
   weighed_weight?: number;
   result_weight?: number;
+  zimpara_gram?: number | null;
   createdAt: string;
 }
 
@@ -40,6 +41,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
   areaName,
   operatorId,
 }) => {
+  const isDokum = areaName.trim().toLowerCase() === "dokum";
   const { user } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<ScrapMeasurement[]>([]);
@@ -298,7 +300,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
       diffirence: item.measurement_diff,
       weighedQuantity: String(item.weighed_quantity ?? ""),
       weighedWeight: String(item.weighed_weight ?? ""),
-      resultWeight: String(item.result_weight ?? ""),
+      resultWeight: String((isDokum ? item.zimpara_gram : item.result_weight) ?? ""),
     });
 
     // Edit modunda sipariş detaylarını göster
@@ -503,7 +505,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider ml-1">
-                  Sonuç Gram
+                  {isDokum ? "Zımpara Gram" : "Sonuç Gram"}
                 </label>
                 <div className="w-full bg-primary/10 border border-primary/20 rounded-xl px-3.5 py-2 font-black text-primary text-sm h-9.5 flex items-center justify-center">
                   {form.resultWeight ? `${form.resultWeight} g` : "-"}
@@ -601,7 +603,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
                           Giriş / Çıkış
                         </th>
                         <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                          Sonuç Gram
+                          {isDokum ? "Zımpara Gram" : "Sonuç Gram"}
                         </th>
                         <th className="px-4 py-3.5 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
                           Has Fire
@@ -677,7 +679,12 @@ const FirePopup: React.FC<FirePopupProps> = ({
                           </td>
                           <td className="px-4 py-3.5">
                             <span className="text-xs font-mono font-bold text-foreground">
-                              {item.result_weight ? `${Number(item.result_weight) % 1 === 0 ? item.result_weight : Number(item.result_weight).toFixed(3)} g` : "-"}
+                              {(() => {
+                                const displayWeight = isDokum ? item.zimpara_gram : item.result_weight;
+                                return displayWeight
+                                  ? `${Number(displayWeight) % 1 === 0 ? displayWeight : Number(displayWeight).toFixed(3)} g`
+                                  : "-";
+                              })()}
                             </span>
                           </td>
                           <td className="px-4 py-3.5">
