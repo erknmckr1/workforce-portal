@@ -1101,18 +1101,24 @@ export const getLateArrivals = async (req: Request, res: Response) => {
  */
 
 export const getScrapMeasurements = async (req: Request, res: Response) => {
-  const { order_no } = req.query;
+  const { order_no, area_name } = req.query;
 
   if (!order_no) {
     return res.status(400).json({ message: "Sipariş numarası gerekli." });
   }
 
   try {
+    const whereClause: Record<string, unknown> = {
+      order_no: String(order_no),
+      gold_setting: { [Op.ne]: null },
+    };
+
+    if (area_name && String(area_name).trim() !== "") {
+      whereClause.area_name = String(area_name).trim();
+    }
+
     const measurements = await Measurement.findAll({
-      where: { 
-        order_no: String(order_no),
-        gold_setting: { [Op.ne]: null }
-      },
+      where: whereClause,
       include: [
         {
           model: Operator,

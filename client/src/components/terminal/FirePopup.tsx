@@ -144,9 +144,10 @@ const FirePopup: React.FC<FirePopupProps> = ({
         systemWeight: sysWeight,
       });
 
-      // Siparişe ait geçmişi çek
+      // Siparişe ait geçmişi (sadece ilgili bölüm için) çek
       const historyRes = await apiClient.get<ScrapMeasurement[]>(
-        `/mes/scrap-measurements?order_no=${form.orderId}`,
+        "/mes/scrap-measurements",
+        { params: { order_no: form.orderId, area_name: areaName } },
       );
       const historyList: ScrapMeasurement[] = historyRes.data || [];
       setHistory(historyList);
@@ -246,8 +247,9 @@ const FirePopup: React.FC<FirePopupProps> = ({
       const currentOrderId = form.orderId;
       setSelectedId(null);
       
-      const historyRes = await apiClient.get(
-        `/mes/scrap-measurements?order_no=${currentOrderId}`,
+      const historyRes = await apiClient.get<ScrapMeasurement[]>(
+        "/mes/scrap-measurements",
+        { params: { order_no: currentOrderId, area_name: areaName } },
       );
       setHistory(historyRes.data || []);
 
@@ -386,11 +388,11 @@ const FirePopup: React.FC<FirePopupProps> = ({
                       </div>
                       {selectedId !== null ? (
                         <span className="bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-full font-black text-[9px] uppercase border border-amber-500/20 shrink-0">
-                          ⏳ ÇIKIŞ KAYDI
+                           ÇIKIŞ KAYDI
                         </span>
                       ) : (
                         <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black text-[9px] uppercase border border-emerald-500/20 shrink-0">
-                          🆕 YENİ GİRİŞ
+                           YENİ GİRİŞ
                         </span>
                       )}
                     </div>
@@ -668,7 +670,7 @@ const FirePopup: React.FC<FirePopupProps> = ({
                                 </span>
                               ) : (
                                 <span className="text-[9px] font-black text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded shrink-0">
-                                  ⏳ Çıkış Bekliyor
+                                  Çıkış Bekliyor
                                 </span>
                               )}
                             </div>
