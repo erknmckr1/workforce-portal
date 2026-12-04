@@ -126,10 +126,19 @@ const loadColumnOrder = (storageKey: string): MeasurementColumnKey[] => {
   }
 };
 
-interface MeasureLimits {
+interface MeasureLimitVariant {
+  materialCode: string;
   lowerLimit: number;
   upperLimit: number;
   weight_50cm: number;
+}
+
+interface MeasureLimits {
+  materialCode?: string;
+  lowerLimit: number;
+  upperLimit: number;
+  weight_50cm: number;
+  variants?: MeasureLimitVariant[];
 }
 
 export default function MeasurementMonitoring() {
@@ -235,6 +244,7 @@ export default function MeasurementMonitoring() {
   const [materialNo, setMaterialNo] = useState("");
   const [history, setHistory] = useState<MeasurementRecord[]>([]);
   const [limits, setLimits] = useState<MeasureLimits | null>(null);
+  const [selectedLimitCode, setSelectedLimitCode] = useState<string | null>(null);
   const [searchedMaterial, setSearchedMaterial] = useState("");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
@@ -322,18 +332,32 @@ export default function MeasurementMonitoring() {
       setTotalItems(fetchedTotalItems || 0);
       setCurrentPage(fetchedCurrentPage || 1);
 
-      // 2. Tolerans limitlerini çek
+      // 2. Tolerans limitlerini çek (ayar eki olmadan kök kodla da eşleşir)
       try {
-        const limitsRes = await apiClient.get(`/mes/measure-limits/${formattedMatNo}`);
-        setLimits(limitsRes.data);
+        const limitsRes = await apiClient.get<MeasureLimits>(
+          `/mes/measure-limits/${encodeURIComponent(formattedMatNo)}`
+        );
+        const fetchedLimits = limitsRes.data;
+        setLimits(fetchedLimits);
+        // Eğer tabloda dönen ilk kaydın malzeme kodu varyantlarda varsa onu varsayılan seç
+        const variants = fetchedLimits?.variants || [];
+        const firstItemMat = items?.[0]?.material_no?.toUpperCase();
+        const matchingVariant = firstItemMat
+          ? variants.find((v) => v.materialCode.toUpperCase() === firstItemMat)
+          : undefined;
+        setSelectedLimitCode(
+          matchingVariant?.materialCode || fetchedLimits?.materialCode || variants[0]?.materialCode || null
+        );
       } catch (err) {
         console.warn("Tolerans limitleri alınamadı:", err);
         setLimits(null);
+        setSelectedLimitCode(null);
       }
     } catch (error) {
       console.error("Ölçüm verileri alınırken hata oluştu:", error);
       setHistory([]);
       setLimits(null);
+      setSelectedLimitCode(null);
       setTotalPages(1);
       setTotalItems(0);
       setCurrentPage(1);
@@ -352,6 +376,7 @@ export default function MeasurementMonitoring() {
     setMaterialNo("");
     setHistory([]);
     setLimits(null);
+    setSelectedLimitCode(null);
     setSearchedMaterial("");
     setCurrentPage(1);
     setTotalPages(1);
@@ -450,6 +475,36 @@ export default function MeasurementMonitoring() {
     });
   }, [history, dateFilter, startDate, endDate, columnFilters, globalFilter]);
 
+  const activeLimit = useMemo<MeasureLimits | null>(() => {
+    if (!limits) return null;
+    if (limits.variants && limits.variants.length > 0 && selectedLimitCode) {
+      const found = limits.variants.find(
+        (v) => v.materialCode.toUpperCase() === selectedLimitCode.toUpperCase()
+      );
+      if (found) return found;
+    }
+    return limits;
+  }, [limits, selectedLimitCode]);
+
+  const isRowOutOfLimits = React.useCallback(
+    (row: MeasurementRecord): boolean => {
+      if (!activeLimit) return false;
+      if (row.exit_weight_50cm === null || row.exit_weight_50cm === undefined || Number(row.exit_weight_50cm) <= 0) {
+        return false;
+      }
+      let targetLimit: Pick<MeasureLimits, "lowerLimit" | "upperLimit"> = activeLimit;
+      if (limits?.variants && limits.variants.length > 0 && row.material_no) {
+        const exact = limits.variants.find(
+          (v) => v.materialCode.toUpperCase() === row.material_no.toUpperCase()
+        );
+        if (exact) targetLimit = exact;
+      }
+      const val = Number(row.exit_weight_50cm);
+      return val < targetLimit.lowerLimit || val > targetLimit.upperLimit;
+    },
+    [activeLimit, limits]
+  );
+
   // İstatistik hesaplamaları
   const stats = useMemo(() => {
     if (filteredHistory.length === 0) return null;
@@ -457,21 +512,16 @@ export default function MeasurementMonitoring() {
     const totalWeight = filteredHistory.reduce((acc, row) => acc + (row.exit_weight_50cm || 0), 0);
     const avgWeight = totalWeight / filteredHistory.length;
 
-    let outOfLimitsCount = 0;
-    if (limits) {
-      outOfLimitsCount = filteredHistory.filter(
-        (row) =>
-          row.exit_weight_50cm < limits.lowerLimit ||
-          row.exit_weight_50cm > limits.upperLimit
-      ).length;
-    }
+    const outOfLimitsCount = activeLimit
+      ? filteredHistory.filter((row) => isRowOutOfLimits(row)).length
+      : 0;
 
     return {
       count: filteredHistory.length,
       averageWeight: avgWeight.toFixed(2),
       outOfLimitsCount,
     };
-  }, [filteredHistory, limits]);
+  }, [filteredHistory, activeLimit, isRowOutOfLimits]);
 
   const selectedAvgWeight = useMemo(() => {
     const selectedRows = filteredHistory.filter(row => selectedRowIds.includes(row.id));
@@ -623,49 +673,79 @@ export default function MeasurementMonitoring() {
     >
       
       {/* METRICS & LIMITS BAR */}
-      {limits && searchedMaterial && (
-        <div className="flex-none p-3 bg-secondary/15 border border-border rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-3 animate-in fade-in duration-300">
-          <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
-            <div className="p-1.5 rounded-lg bg-info/10 text-info">
-              <Scale size={16} />
-            </div>
-            <div>
-              <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">STANDART</div>
-              <div className="text-xs font-bold text-foreground">{limits.weight_50cm} g</div>
-            </div>
-          </div>
-          <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
-            <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-500">
-              <Scale size={16} />
-            </div>
-            <div>
-              <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">ALT LİMİT</div>
-              <div className="text-xs font-bold text-amber-500">{limits.lowerLimit} g</div>
-            </div>
-          </div>
-          <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
-            <div className="p-1.5 rounded-lg bg-destructive/10 text-destructive">
-              <Scale size={16} />
-            </div>
-            <div>
-              <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">ÜST LİMİT</div>
-              <div className="text-xs font-bold text-destructive">{limits.upperLimit} g</div>
-            </div>
-          </div>
-          
-          {stats && (
-            <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
-              <div className={`p-1.5 rounded-lg ${stats.outOfLimitsCount > 0 ? "bg-destructive/10 text-destructive animate-pulse" : "bg-success/10 text-success"}`}>
-                <AlertTriangle size={16} />
-              </div>
-              <div>
-                <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">TOLERANS DIŞI (SAYFA)</div>
-                <div className="text-xs font-bold text-foreground">
-                  {stats.outOfLimitsCount} / {stats.count}
-                </div>
-              </div>
+      {activeLimit && searchedMaterial && (
+        <div className="flex-none p-3 bg-secondary/15 border border-border rounded-xl space-y-2.5 animate-in fade-in duration-300">
+          {((limits?.variants && limits.variants.length > 1) ||
+            (activeLimit.materialCode && activeLimit.materialCode.toUpperCase() !== searchedMaterial.toUpperCase())) && (
+            <div className="flex flex-wrap items-center gap-1.5 pb-1 border-b border-border/50">
+              <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground mr-1">
+                {limits?.variants && limits.variants.length > 1 ? "Ayar Varyantları:" : "Eşleşen Limit:"}
+              </span>
+              {(limits?.variants && limits.variants.length > 0 ? limits.variants : [activeLimit]).map((variant) => {
+                const code = variant.materialCode || searchedMaterial;
+                const isSelected = activeLimit.materialCode?.toUpperCase() === code.toUpperCase();
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setSelectedLimitCode(code)}
+                    className={cn(
+                      "px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border transition-all cursor-pointer",
+                      isSelected
+                        ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                        : "bg-background text-muted-foreground border-border hover:border-primary/50 hover:text-foreground"
+                    )}
+                  >
+                    {code}
+                  </button>
+                );
+              })}
             </div>
           )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
+              <div className="p-1.5 rounded-lg bg-info/10 text-info">
+                <Scale size={16} />
+              </div>
+              <div>
+                <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">STANDART</div>
+                <div className="text-xs font-bold text-foreground">{activeLimit.weight_50cm} g</div>
+              </div>
+            </div>
+            <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
+              <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-500">
+                <Scale size={16} />
+              </div>
+              <div>
+                <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">ALT LİMİT</div>
+                <div className="text-xs font-bold text-amber-500">{activeLimit.lowerLimit} g</div>
+              </div>
+            </div>
+            <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
+              <div className="p-1.5 rounded-lg bg-destructive/10 text-destructive">
+                <Scale size={16} />
+              </div>
+              <div>
+                <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">ÜST LİMİT</div>
+                <div className="text-xs font-bold text-destructive">{activeLimit.upperLimit} g</div>
+              </div>
+            </div>
+            
+            {stats && (
+              <div className="p-2 bg-background border border-border/60 rounded-lg flex items-center gap-2 shadow-xs">
+                <div className={`p-1.5 rounded-lg ${stats.outOfLimitsCount > 0 ? "bg-destructive/10 text-destructive animate-pulse" : "bg-success/10 text-success"}`}>
+                  <AlertTriangle size={16} />
+                </div>
+                <div>
+                  <div className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">TOLERANS DIŞI (SAYFA)</div>
+                  <div className="text-xs font-bold text-foreground">
+                    {stats.outOfLimitsCount} / {stats.count}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1062,9 +1142,7 @@ export default function MeasurementMonitoring() {
                   ) : filteredHistory.length > 0 ? (
                     filteredHistory.map((row) => {
                       const isSelected = selectedRowIds.includes(row.id);
-                      const isOutOfRange = limits
-                        ? row.exit_weight_50cm < limits.lowerLimit || row.exit_weight_50cm > limits.upperLimit
-                        : false;
+                      const isOutOfRange = isRowOutOfLimits(row);
 
                       const renderRowCell = (colKey: MeasurementColumnKey) => {
                         switch (colKey) {

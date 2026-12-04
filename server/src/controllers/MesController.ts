@@ -1618,25 +1618,75 @@ export const deleteMeasurement = async (req: Request, res: Response) => {
 
 export const getMeasureLimits = async (req: Request, res: Response) => {
   try {
-    const { materialNo } = req.params;
+    const rawMaterialNo = String(req.params.materialNo || "").trim();
+    if (!rawMaterialNo) {
+      return res.status(400).json({ message: "Malzeme kodu gerekli." });
+    }
 
-    const [results] = await sequelize.query(
+    type LimitRow = {
+      materialCode: string;
+      lowerLimit: number;
+      upperLimit: number;
+      weight_50cm: number;
+    };
+
+    // 1. Önce birebir eşleşme dene (örn: YZ002739-14Y)
+    let rows = (await sequelize.query(
       `
-      SELECT lowerLimit, upperLimit, weight_50cm 
+      SELECT materialCode, lowerLimit, upperLimit, weight_50cm 
       FROM mes.dbo.zincir_50cm_gr 
       WHERE materialCode = :materialNo
-    `,
+      `,
       {
-        replacements: { materialNo },
+        replacements: { materialNo: rawMaterialNo },
+        type: QueryTypes.SELECT,
       },
-    );
+    )) as LimitRow[];
 
-    if (!results || results.length === 0) {
+    // 2. Birebir eşleşme yoksa ayar eki öncesi kök kodla eşleştir (örn: YZ002739 -> YZ002739-%)
+    if (!rows || rows.length === 0) {
+      rows = (await sequelize.query(
+        `
+        SELECT materialCode, lowerLimit, upperLimit, weight_50cm 
+        FROM mes.dbo.zincir_50cm_gr 
+        WHERE materialCode LIKE :dashPrefix
+        ORDER BY materialCode ASC
+        `,
+        {
+          replacements: { dashPrefix: `${rawMaterialNo}-%` },
+          type: QueryTypes.SELECT,
+        },
+      )) as LimitRow[];
+    }
+
+    // 3. Hâlâ bulunamadıysa genel önek eşleşmesi dene (örn: YZ002739-14 -> YZ002739-14%)
+    if (!rows || rows.length === 0) {
+      rows = (await sequelize.query(
+        `
+        SELECT materialCode, lowerLimit, upperLimit, weight_50cm 
+        FROM mes.dbo.zincir_50cm_gr 
+        WHERE materialCode LIKE :prefix
+        ORDER BY materialCode ASC
+        `,
+        {
+          replacements: { prefix: `${rawMaterialNo}%` },
+          type: QueryTypes.SELECT,
+        },
+      )) as LimitRow[];
+    }
+
+    if (!rows || rows.length === 0) {
       return res.status(404).json({ message: "Limit bulunamadı." });
     }
 
-    // İlk sonucu döndürüyoruz
-    res.json(results[0]);
+    const primary = rows[0];
+    res.json({
+      materialCode: primary.materialCode,
+      lowerLimit: primary.lowerLimit,
+      upperLimit: primary.upperLimit,
+      weight_50cm: primary.weight_50cm,
+      variants: rows,
+    });
   } catch (error) {
     console.error("Limit getirilirken hata:", error);
     res.status(500).json({ message: "Sunucu hatası." });
