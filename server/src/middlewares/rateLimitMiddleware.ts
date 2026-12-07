@@ -9,7 +9,7 @@ const JWT_SECRET = process.env.SECRET_KEY || "super_secret_jwt_key_degistir";
  * Böylece güvenlik kulübesinden arka arkaya manuel kayıt giren yetkili personel
  * hız sınırlamasına takılmaz.
  */
-const hasValidStaffSession = (req: Request): boolean => {
+export const hasValidStaffSession = (req: Request): boolean => {
   const token = req.cookies?.auth_token;
   if (!token || typeof token !== "string") return false;
   try {
