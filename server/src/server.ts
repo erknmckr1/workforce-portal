@@ -1,8 +1,10 @@
 ﻿import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import dotenv from "dotenv";
+import { createCorsOptions, createHelmetOptions } from "./config/security";
 import { sequelize, Status, Role } from "./models";
 import authRoutes from "./routes/authRoutes";
 import personnelRoutes from "./routes/personnelRoutes";
@@ -36,23 +38,11 @@ const port = process.env.PORT || 3003;
 // Reverse proxy (IIS / Nginx) arkasında gerçek istemci IP'sini doğru okumak için
 app.set("trust proxy", 1);
 
-// Middleware
+// Güvenlik başlıkları (Helmet) ve temel middleware'ler
+app.use(helmet(createHelmetOptions()));
 app.use(express.json());
 app.use(cookieParser());
-
-const corsOptions: cors.CorsOptions = {
-  origin: true,
-  credentials: true,
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: [
-    "Content-Type",
-    "Authorization",
-    "X-Kiosk-Key",
-    "X-Kiosk-Context",
-  ],
-};
-
-app.use(cors(corsOptions));
+app.use(cors(createCorsOptions()));
 
 // Standalone Ziyaretci Formu
 const standaloneDir = fs.existsSync(path.join(process.cwd(), "visitor-form-standalone"))
