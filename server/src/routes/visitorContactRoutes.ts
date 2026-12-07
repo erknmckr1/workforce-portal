@@ -9,11 +9,13 @@ import {
   getSuggestions,
 } from "../controllers/visitorContactController";
 import { requireAuth } from "../middlewares/authMiddleware";
+import { visitorContactsLimiter } from "../middlewares/rateLimitMiddleware";
 
 const router = Router();
 
-// Ziyaretçi formları için aktif kişiler (Public / Güvenlik - auth gerektirmez)
-router.get("/active", getActiveContacts);
+//Express'te rota tanımına yazdığınız fonksiyonlar soldan sağa sırayla çalışan bir kontrol zinciri (pipeline) gibi işler
+// Ziyaretçi formları için aktif kişiler (Public / Güvenlik - auth gerektirmez, hız sınırlı)
+router.get("/active", visitorContactsLimiter, getActiveContacts);
 
 // Ayarlar ekranında personel & departman önerileri
 router.get("/suggestions", requireAuth, getSuggestions);

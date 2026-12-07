@@ -33,6 +33,9 @@ dotenv.config();
 const app = express();
 const port = process.env.PORT || 3003;
 
+// Reverse proxy (IIS / Nginx) arkasında gerçek istemci IP'sini doğru okumak için
+app.set("trust proxy", 1);
+
 // Middleware
 app.use(express.json());
 app.use(cookieParser());
