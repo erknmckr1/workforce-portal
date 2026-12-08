@@ -1,0 +1,115 @@
+export type MilyemRuleType = "DIFF" | "ABSOLUTE";
+
+export type MilyemEvalStatus =
+  | "NORMAL"
+  | "LOW"
+  | "HIGH"
+  | "PENDING_LAB";
+
+export interface MilyemMb51Item {
+  orderNo: string;
+  materialCode: string;
+  materialDescription: string;
+  qty: number;
+  hasQty: number;
+  postingDate: string; // YYYY-MM-DD
+}
+
+export interface MilyemLabReading {
+  id: string;
+  orderNo: string;
+  department: string;
+  materialNo: string;
+  oldMaterialNo: string;
+  materialShortText: string;
+  carat: string;
+  color: string;
+  goldMilyem: number;
+  silverMilyem: number;
+  tag: string; // e.g. BAŞI, SONU
+  note2: string;
+  analysisDate: string; // YYYY-MM-DD
+}
+
+export interface MilyemCooisOrder {
+  orderNo: string;
+  materialNo: string;
+  materialShortText: string;
+}
+
+export interface MilyemMaterialRule {
+  id: string;
+  /** "*" means global fallback rule when no material-specific rule exists */
+  materialNo: string;
+  materialDescription?: string;
+  ruleType: MilyemRuleType;
+  /**
+   * DIFF mode: lower diff limit (e.g. -0.5 => fark < -0.5 is LOW/RED)
+   * ABSOLUTE mode: minimum acceptable lab milyem (e.g. 584.5 => lab < 584.5 is LOW/RED)
+   */
+  minLimit: number;
+  /**
+   * DIFF mode: upper diff limit (e.g. +0.5 => fark > +0.5 is HIGH/BLUE)
+   * ABSOLUTE mode: maximum acceptable lab milyem (e.g. 585.5 => lab > 585.5 is HIGH/BLUE)
+   */
+  maxLimit: number;
+  isActive: boolean;
+  note?: string;
+  updatedAt: string;
+}
+
+export interface MilyemActionLog {
+  id: string;
+  orderNo: string;
+  actionType: "NOTE_UPDATED" | "MAIL_WORKSHOP" | "RULE_CHANGED";
+  summary: string;
+  details?: string;
+  recipients?: string[];
+  performedBy: string;
+  createdAt: string;
+}
+
+export interface MilyemOrderOverride {
+  note: string;
+  lastMailedAt?: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface MilyemEvaluatedOrder {
+  /** Benzersiz satır anahtarı (her ZLAB ölçümü kendi satırıdır) */
+  rowKey: string;
+  orderNo: string;
+  productionDate: string;
+  materialNo: string;
+  materialShortText: string;
+  carat: string;
+  color: string;
+  department: string;
+  totalQty: number;
+  totalHasQty: number;
+  ayarlananMilyem: number;
+  labMilyem: number | null;
+  fark: number | null;
+  evalStatus: MilyemEvalStatus;
+  appliedRule: MilyemMaterialRule;
+  isCustomRule: boolean;
+  mb51Items: MilyemMb51Item[];
+  labReadings: MilyemLabReading[];
+  activeReading: MilyemLabReading | null;
+  readingTag: string;
+  readingIndex: number;
+  readingTotal: number;
+  hasMultipleReadings: boolean;
+  note: string;
+  lastMailedAt: string | null;
+  lastAnalysisDate: string | null;
+}
+
+export interface MilyemDataset {
+  sourceLabel: string;
+  loadedAt: string;
+  mb51: MilyemMb51Item[];
+  zlab: MilyemLabReading[];
+  coois: MilyemCooisOrder[];
+}

@@ -1,0 +1,552 @@
+import * as XLSX from "xlsx";
+import {
+  DEFAULT_MILYEM_RULES,
+  SAMPLE_MILYEM_DATASET,
+} from "@/data/milyemSampleData";
+import type {
+  MilyemActionLog,
+  MilyemCooisOrder,
+  MilyemDataset,
+  MilyemEvalStatus,
+  MilyemEvaluatedOrder,
+  MilyemLabReading,
+  MilyemMaterialRule,
+  MilyemMb51Item,
+  MilyemOrderOverride,
+} from "@/types/milyem";
+
+const STORAGE_KEYS = {
+  RULES: "midas_milyem_rules_v1",
+  OVERRIDES: "midas_milyem_overrides_v1",
+  LOGS: "midas_milyem_action_logs_v1",
+  DATASET: "midas_milyem_dataset_v1",
+} as const;
+
+// --- STORAGE HELPERS (Backend API gelince burası /api/milyem endpoint'lerine dönecek) ---
+
+export function loadMilyemDataset(): MilyemDataset {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.DATASET);
+    if (!raw) return SAMPLE_MILYEM_DATASET;
+    const parsed = JSON.parse(raw) as MilyemDataset;
+    if (Array.isArray(parsed.mb51) && Array.isArray(parsed.coois)) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  return SAMPLE_MILYEM_DATASET;
+}
+
+export function saveMilyemDataset(dataset: MilyemDataset): void {
+  localStorage.setItem(STORAGE_KEYS.DATASET, JSON.stringify(dataset));
+}
+
+export function loadMilyemRules(): MilyemMaterialRule[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.RULES);
+    if (!raw) return DEFAULT_MILYEM_RULES;
+    const parsed = JSON.parse(raw) as MilyemMaterialRule[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_MILYEM_RULES;
+}
+
+export function saveMilyemRules(rules: MilyemMaterialRule[]): void {
+  localStorage.setItem(STORAGE_KEYS.RULES, JSON.stringify(rules));
+}
+
+export function loadOrderOverrides(): Record<string, MilyemOrderOverride> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.OVERRIDES);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, MilyemOrderOverride>;
+  } catch {
+    return {};
+  }
+}
+
+export function saveOrderOverrides(
+  overrides: Record<string, MilyemOrderOverride>
+): void {
+  localStorage.setItem(STORAGE_KEYS.OVERRIDES, JSON.stringify(overrides));
+}
+
+export function loadActionLogs(): MilyemActionLog[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.LOGS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as MilyemActionLog[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveActionLogs(logs: MilyemActionLog[]): void {
+  localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
+}
+
+export function resetAllMilyemDemoData(): void {
+  localStorage.removeItem(STORAGE_KEYS.RULES);
+  localStorage.removeItem(STORAGE_KEYS.OVERRIDES);
+  localStorage.removeItem(STORAGE_KEYS.LOGS);
+  localStorage.removeItem(STORAGE_KEYS.DATASET);
+}
+
+// --- CORE CALCULATION & EVALUATION ENGINE ---
+
+const FALLBACK_DEFAULT_RULE: MilyemMaterialRule = {
+  id: "rule-fallback",
+  materialNo: "*",
+  materialDescription: "Genel Varsayılan Kural",
+  ruleType: "DIFF",
+  minLimit: -0.5,
+  maxLimit: 0.8,
+  isActive: true,
+  updatedAt: new Date().toISOString(),
+};
+
+export function extractCaratColorFromMaterial(materialNo: string): {
+  carat: string;
+  color: string;
+} {
+  // Örn: YS000441-14Y -> carat: 14, color: Y | AR001219-08Y -> carat: 8, color: Y
+  const match = materialNo.match(/-(\d{1,2})([A-ZÇĞİÖŞÜ])$/i);
+  if (!match) return { carat: "-", color: "-" };
+  const carat = String(parseInt(match[1], 10));
+  const color = match[2].toUpperCase();
+  return { carat, color };
+}
+
+export function resolveRuleForMaterial(
+  materialNo: string,
+  rules: MilyemMaterialRule[]
+): { rule: MilyemMaterialRule; isCustom: boolean } {
+  const normalized = materialNo.trim().toUpperCase();
+  const specific = rules.find(
+    (r) => r.isActive && r.materialNo.trim().toUpperCase() === normalized
+  );
+  if (specific) {
+    return { rule: specific, isCustom: true };
+  }
+  const globalDefault = rules.find((r) => r.materialNo === "*" && r.isActive);
+  return {
+    rule: globalDefault || FALLBACK_DEFAULT_RULE,
+    isCustom: false,
+  };
+}
+
+export function evaluateOrderStatus(
+  labMilyem: number | null,
+  fark: number | null,
+  rule: MilyemMaterialRule
+): MilyemEvalStatus {
+  if (labMilyem === null || fark === null || Number.isNaN(labMilyem)) {
+    return "PENDING_LAB";
+  }
+
+  // Küçük floating point sapmalarını önlemek için 4 ondalığa yuvarla
+  const roundedLab = Math.round(labMilyem * 10000) / 10000;
+  const roundedDiff = Math.round(fark * 10000) / 10000;
+
+  if (rule.ruleType === "ABSOLUTE") {
+    if (roundedLab < rule.minLimit) return "LOW";
+    if (roundedLab > rule.maxLimit) return "HIGH";
+    return "NORMAL";
+  }
+
+  // DIFF mode
+  if (roundedDiff < rule.minLimit) return "LOW";
+  if (roundedDiff > rule.maxLimit) return "HIGH";
+  return "NORMAL";
+}
+
+/**
+ * Her ZLAB ölçümünü tabloda bağımsız bir satır olarak değerlendirir.
+ * Henüz ZLAB ölçümü gelmemiş siparişler için 1 adet PENDING_LAB satırı üretir.
+ */
+export function evaluateMilyemOrders(
+  dataset: MilyemDataset,
+  rules: MilyemMaterialRule[],
+  overrides: Record<string, MilyemOrderOverride>
+): MilyemEvaluatedOrder[] {
+  // 1. MB51 satırlarını sipariş bazlı grupla
+  const mb51ByOrder = new Map<string, MilyemMb51Item[]>();
+  for (const item of dataset.mb51) {
+    const list = mb51ByOrder.get(item.orderNo) || [];
+    list.push(item);
+    mb51ByOrder.set(item.orderNo, list);
+  }
+
+  // 2. ZLAB ölçümlerini sipariş bazlı grupla
+  const zlabByOrder = new Map<string, MilyemLabReading[]>();
+  for (const reading of dataset.zlab) {
+    const list = zlabByOrder.get(reading.orderNo) || [];
+    list.push(reading);
+    zlabByOrder.set(reading.orderNo, list);
+  }
+
+  // 3. COOIS ana listesini oluştur (COOIS boşsa MB51 benzersiz siparişlerinden türet)
+  const baseOrders: MilyemCooisOrder[] =
+    dataset.coois.length > 0
+      ? dataset.coois
+      : Array.from(mb51ByOrder.keys()).map((orderNo) => {
+          const z = zlabByOrder.get(orderNo)?.[0];
+          return {
+            orderNo,
+            materialNo: z?.materialNo || "-",
+            materialShortText: z?.materialShortText || "-",
+          };
+        });
+
+  const rows: MilyemEvaluatedOrder[] = [];
+
+  for (const coois of baseOrders) {
+    const mb51Items = mb51ByOrder.get(coois.orderNo) || [];
+    const labReadings = zlabByOrder.get(coois.orderNo) || [];
+    const override = overrides[coois.orderNo];
+
+    const totalQty = mb51Items.reduce((sum, i) => sum + i.qty, 0);
+    const totalHasQty = mb51Items.reduce((sum, i) => sum + i.hasQty, 0);
+    const ayarlananMilyem =
+      totalQty !== 0 ? (totalHasQty / totalQty) * 1000 : 0;
+
+    const { rule, isCustom } = resolveRuleForMaterial(coois.materialNo, rules);
+    const parsedMeta = extractCaratColorFromMaterial(coois.materialNo);
+    const productionDate = mb51Items[0]?.postingDate || "-";
+
+    if (labReadings.length === 0) {
+      rows.push({
+        rowKey: `${coois.orderNo}::pending`,
+        orderNo: coois.orderNo,
+        productionDate,
+        materialNo: coois.materialNo,
+        materialShortText: coois.materialShortText,
+        carat: parsedMeta.carat,
+        color: parsedMeta.color,
+        department: "Atölye",
+        totalQty,
+        totalHasQty,
+        ayarlananMilyem,
+        labMilyem: null,
+        fark: null,
+        evalStatus: "PENDING_LAB",
+        appliedRule: rule,
+        isCustomRule: isCustom,
+        mb51Items,
+        labReadings: [],
+        activeReading: null,
+        readingTag: "",
+        readingIndex: 0,
+        readingTotal: 0,
+        hasMultipleReadings: false,
+        note: override?.note || "",
+        lastMailedAt: override?.lastMailedAt || null,
+        lastAnalysisDate: null,
+      });
+      continue;
+    }
+
+    labReadings.forEach((reading, idx) => {
+      const labMilyem = reading.goldMilyem;
+      const fark = labMilyem - ayarlananMilyem;
+      const evalStatus = evaluateOrderStatus(labMilyem, fark, rule);
+
+      rows.push({
+        rowKey: `${coois.orderNo}::${reading.id}`,
+        orderNo: coois.orderNo,
+        productionDate,
+        materialNo: coois.materialNo,
+        materialShortText: coois.materialShortText,
+        carat: reading.carat || parsedMeta.carat,
+        color: reading.color || parsedMeta.color,
+        department: reading.department || "Atölye",
+        totalQty,
+        totalHasQty,
+        ayarlananMilyem,
+        labMilyem,
+        fark,
+        evalStatus,
+        appliedRule: rule,
+        isCustomRule: isCustom,
+        mb51Items,
+        labReadings,
+        activeReading: reading,
+        readingTag: reading.tag || "",
+        readingIndex: idx + 1,
+        readingTotal: labReadings.length,
+        hasMultipleReadings: labReadings.length > 1,
+        note: override?.note || "",
+        lastMailedAt: override?.lastMailedAt || null,
+        lastAnalysisDate: reading.analysisDate || null,
+      });
+    });
+  }
+
+  return rows;
+}
+
+// --- FORMATTING HELPERS ---
+
+export function formatMilyem(value: number | null, digits = 1): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  return value.toLocaleString("tr-TR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+export function formatDiff(value: number | null, digits = 2): string {
+  if (value === null || Number.isNaN(value)) return "—";
+  const prefix = value > 0.0001 ? "+" : "";
+  return `${prefix}${value.toLocaleString("tr-TR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+}
+
+export function formatGram(value: number, digits = 2): string {
+  return `${Math.abs(value).toLocaleString("tr-TR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })} g`;
+}
+
+export function formatRuleSummary(rule: MilyemMaterialRule): string {
+  if (rule.ruleType === "ABSOLUTE") {
+    return `${formatMilyem(rule.minLimit, 1)} – ${formatMilyem(rule.maxLimit, 1)} milyem`;
+  }
+  return `Fark: ${formatDiff(rule.minLimit, 2)} / ${formatDiff(rule.maxLimit, 2)}`;
+}
+
+export function getColorLabel(color: string): string {
+  switch (color.toUpperCase()) {
+    case "Y":
+      return "Yeşil";
+    case "B":
+      return "Beyaz";
+    case "K":
+      return "Kırmızı";
+    default:
+      return color || "-";
+  }
+}
+
+// --- EXCEL PARSE & EXPORT ---
+
+function toNumber(val: unknown): number {
+  if (typeof val === "number") return val;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return 0;
+    // Handle Turkish formatting like -4.000,50 or -1333,5
+    if (trimmed.includes(",") && trimmed.includes(".")) {
+      return Number(trimmed.replace(/\./g, "").replace(",", ".")) || 0;
+    }
+    if (trimmed.includes(",")) {
+      return Number(trimmed.replace(",", ".")) || 0;
+    }
+    return Number(trimmed) || 0;
+  }
+  return 0;
+}
+
+function toIsoDate(val: unknown): string {
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return val.toISOString().slice(0, 10);
+  }
+  if (typeof val === "number") {
+    // Excel serial date
+    const parsed = XLSX.SSF.parse_date_code(val);
+    if (parsed) {
+      const m = String(parsed.m).padStart(2, "0");
+      const d = String(parsed.d).padStart(2, "0");
+      return `${parsed.y}-${m}-${d}`;
+    }
+  }
+  const str = String(val || "").trim();
+  if (!str) return "";
+  // dd.mm.yyyy
+  const trMatch = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (trMatch) {
+    return `${trMatch[3]}-${trMatch[2].padStart(2, "0")}-${trMatch[1].padStart(2, "0")}`;
+  }
+  return str.slice(0, 10);
+}
+
+export async function parseMilyemExcelFile(file: File): Promise<MilyemDataset> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
+
+  const findSheet = (candidates: string[]) => {
+    const name = workbook.SheetNames.find((s) =>
+      candidates.some((c) => s.toLowerCase().includes(c.toLowerCase()))
+    );
+    return name ? workbook.Sheets[name] : null;
+  };
+
+  const mb51Sheet = findSheet(["mb51"]);
+  const zlabSheet = findSheet(["zlab"]);
+  const cooisSheet = findSheet(["coois"]);
+
+  if (!mb51Sheet) {
+    throw new Error("Excel dosyasında 'MB51' sekmesi bulunamadı.");
+  }
+
+  // Parse MB51
+  const mb51Raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(mb51Sheet, {
+    defval: "",
+  });
+  const mb51: MilyemMb51Item[] = [];
+  for (const row of mb51Raw) {
+    const orderNo = String(row["Sipariş"] ?? row["Siparis"] ?? "").trim();
+    if (!orderNo) continue;
+    mb51.push({
+      orderNo,
+      materialCode: String(row["Malzeme"] ?? "").trim(),
+      materialDescription: String(
+        row["Malzeme açıklama"] ?? row["Malzeme kısa metni"] ?? ""
+      ).trim(),
+      qty: toNumber(row["Miktar"]),
+      hasQty: toNumber(row["Has Miktarı"] ?? row["Has Miktar"]),
+      postingDate: toIsoDate(row["Tarih"]),
+    });
+  }
+
+  // Parse ZLAB (row array to preserve duplicate 'Açıklama' columns)
+  const zlab: MilyemLabReading[] = [];
+  if (zlabSheet) {
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(zlabSheet, {
+      header: 1,
+      defval: "",
+    });
+    const headerRowIndex = rows.findIndex((r) =>
+      r.some((cell) => String(cell).trim().toLowerCase() === "sipariş")
+    );
+    if (headerRowIndex >= 0) {
+      let counter = 1;
+      for (let i = headerRowIndex + 1; i < rows.length; i++) {
+        const r = rows[i];
+        const orderNo = String(r[0] ?? "").trim();
+        if (!orderNo) continue;
+        const goldVal = toNumber(r[7]);
+        if (goldVal <= 0) continue;
+        zlab.push({
+          id: `zlab-upload-${counter++}`,
+          orderNo,
+          department: String(r[1] ?? "Atölye").trim(),
+          materialNo: String(r[2] ?? "").trim(),
+          oldMaterialNo: String(r[3] ?? "").trim(),
+          materialShortText: String(r[4] ?? "").trim(),
+          carat: String(r[5] ?? "").trim(),
+          color: String(r[6] ?? "").trim(),
+          goldMilyem: goldVal,
+          silverMilyem: toNumber(r[8]),
+          tag: String(r[9] ?? "").trim(),
+          note2: String(r[10] ?? "").trim(),
+          analysisDate: toIsoDate(r[11]),
+        });
+      }
+    }
+  }
+
+  // Parse COOIS
+  const coois: MilyemCooisOrder[] = [];
+  if (cooisSheet) {
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(cooisSheet, {
+      header: 1,
+      defval: "",
+    });
+    const headerRowIndex = rows.findIndex((r) =>
+      r.some((cell) => String(cell).trim().toLowerCase() === "sipariş")
+    );
+    if (headerRowIndex >= 0) {
+      for (let i = headerRowIndex + 1; i < rows.length; i++) {
+        const r = rows[i];
+        const orderNo = String(r[0] ?? "").trim();
+        if (!orderNo) continue;
+        coois.push({
+          orderNo,
+          materialNo: String(r[1] ?? "").trim(),
+          materialShortText: String(r[2] ?? "").trim(),
+        });
+      }
+    }
+  }
+
+  if (mb51.length === 0) {
+    throw new Error("MB51 sekmesinde okunabilir sipariş verisi bulunamadı.");
+  }
+
+  return {
+    sourceLabel: `Yüklenen Excel: ${file.name}`,
+    loadedAt: new Date().toISOString(),
+    mb51,
+    zlab,
+    coois,
+  };
+}
+
+export function exportMilyemReportToExcel(
+  orders: MilyemEvaluatedOrder[],
+  datasetLabel: string
+): void {
+  const rows = orders.map((o) => ({
+    Sipariş: o.orderNo,
+    "Üretim Tarihi": o.productionDate,
+    "Analiz Tarihi": o.lastAnalysisDate || "Bekliyor",
+    Malzeme: o.materialNo,
+    "Malzeme Kısa Metni": o.materialShortText,
+    Ayar: o.carat,
+    Renk: getColorLabel(o.color),
+    "Ayarlanan Milyem": Number(o.ayarlananMilyem.toFixed(2)),
+    "Laboratuar Milyem":
+      o.labMilyem !== null ? Number(o.labMilyem.toFixed(2)) : "Bekliyor",
+    "Ölçüm": o.readingTag || (o.hasMultipleReadings ? `${o.readingIndex}/${o.readingTotal}` : ""),
+    Fark: o.fark !== null ? Number(o.fark.toFixed(2)) : "",
+    Değerlendirme:
+      o.evalStatus === "LOW"
+        ? "Standart Altı (Kırmızı)"
+        : o.evalStatus === "HIGH"
+          ? "Standart Üstü (Mavi)"
+          : o.evalStatus === "PENDING_LAB"
+            ? "Analiz Bekliyor"
+            : "Normal",
+    "Uygulanan Kural": `${o.isCustomRule ? "Malzeme Özel" : "Genel"} — ${formatRuleSummary(o.appliedRule)}`,
+    Açıklama: o.note,
+    "Mail Bildirimi": o.lastMailedAt
+      ? new Date(o.lastMailedAt).toLocaleString("tr-TR")
+      : "",
+  }));
+
+  const worksheet = XLSX.utils.json_to_sheet(rows);
+  worksheet["!cols"] = [
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 42 },
+    { wch: 8 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 22 },
+    { wch: 30 },
+    { wch: 38 },
+    { wch: 20 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "FR.KL.76 Milyem Kontrol");
+
+  const datePart = orders[0]?.productionDate || new Date().toISOString().slice(0, 10);
+  const safeName = `Atolye_Gunluk_Milyem_Kontrol_${datePart}.xlsx`;
+  XLSX.writeFile(workbook, safeName);
+  void datasetLabel;
+}

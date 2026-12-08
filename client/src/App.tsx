@@ -16,6 +16,7 @@ import VisitorTrackingPage from "./pages/VisitorTrackingPage";
 import VisitorRegisterPage from "./pages/VisitorRegisterPage";
 import LeaveAnalyticsLayout from "./components/layout/LeaveAnalyticsLayout";
 import KaliteRaporuLayout from "./components/layout/KaliteRaporuLayout";
+import MilyemRaporuLayout from "./components/layout/MilyemRaporuLayout";
 import LeaveKPIsPage from "./pages/LeaveKPIsPage";
 import ProtectedRoute from "./components/layout/ProtectedRoute";
 import SettingsIndex from "./pages/settings/SettingsIndex";
@@ -41,6 +42,7 @@ import HurdaRaporuPage from "./pages/HurdaRaporuPage";
 import Reports from "./pages/Reports";
 import PersonnelMovementReport from "./pages/PersonnelMovementReport";
 import KaliteKontrolRaporu from "./pages/KaliteKontrolRaporu";
+import MilyemKontrolPage from "./pages/MilyemKontrolPage";
 import PhoneDirectoryPage from "./pages/PhoneDirectoryPage";
 import PhoneDirectoryManager from "./pages/settings/PhoneDirectoryManager";
 import DocumentManager from "./pages/settings/DocumentManager";
@@ -214,6 +216,20 @@ function App() {
               </Route>
             </Route>
 
+            {/* 2.13 Atölye Günlük Milyem Kontrolü (FR.KL.76) - Bağımsız Tam Ekran Layout */}
+            <Route
+              element={
+                <AuthLayoutWrapper>
+                  <ProtectedRoute allowedRoles={["Admin", "Bilgi İşlem", "Müdür", "Kalite Mühendisi", "Mühendis"]} />
+                </AuthLayoutWrapper>
+              }
+            >
+              <Route element={<MilyemRaporuLayout />}>
+                <Route path="/milyem-kontrol" element={<MilyemKontrolPage />} />
+                <Route path="/reports/milyem-kontrol" element={<MilyemKontrolPage />} />
+              </Route>
+            </Route>
+
             {/* 3. Korumalı Rotalar (Layout ile birlikte) */}
             <Route
               element={
@@ -258,7 +274,7 @@ function App() {
               </Route>
 
               {/* Raporlar */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"]} />}>
+              <Route element={<ProtectedRoute allowedRoles={["Admin", "Bilgi İşlem", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"]} />}>
                 <Route path="reports" element={<Reports />} />
                 <Route path="reports/personnel-movement" element={<PersonnelMovementReport />} />
 

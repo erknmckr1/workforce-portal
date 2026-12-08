@@ -1,8 +1,35 @@
-import { Clock, ArrowRight, FileBarChart2, ShieldCheck } from "lucide-react";
+import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuthStore } from "@/store/authStore";
 
 const Reports = () => {
   const navigate = useNavigate();
+  const { user } = useAuthStore();
+
+  const isITDept = Boolean(
+    user?.department &&
+      (user.department
+        .toLowerCase()
+        .replace(/ı/g, "i")
+        .replace(/ş/g, "s")
+        .replace(/\s+/g, "")
+        .includes("bilgiislem") ||
+        user.department
+          .toLowerCase()
+          .replace(/ı/g, "i")
+          .replace(/ş/g, "s")
+          .replace(/\s+/g, "")
+          .includes("bilgislem"))
+  );
+
+  const canAccess = (allowedRoles?: string[]) => {
+    if (!allowedRoles || allowedRoles.length === 0) return true;
+    if (!user) return false;
+    return (
+      allowedRoles.includes(user.role) ||
+      (allowedRoles.includes("Bilgi İşlem") && isITDept)
+    );
+  };
 
   const reportCategories = [
     {
@@ -14,6 +41,18 @@ const Reports = () => {
       status: "Aktif",
       color: "border-emerald-500/20 bg-emerald-500/5",
       path: "/kalite-kontrol-raporu",
+      allowedRoles: ["Admin", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"],
+    },
+    {
+      id: "milyem-kontrol",
+      title: "Atölye Günlük Milyem Kontrolü",
+      description:
+        "MB51 reçete, COOIS sipariş ve ZLABR laboratuvar milyem karşılaştırması, malzeme bazlı tolerans kuralları ve tekrar numune takibi (FR.KL.76).",
+      icon: <FlaskConical className="text-amber-500" size={32} />,
+      status: "Aktif",
+      color: "border-amber-500/20 bg-amber-500/5",
+      path: "/milyem-kontrol",
+      allowedRoles: ["Admin", "Bilgi İşlem", "Müdür", "Kalite Mühendisi", "Mühendis"],
     },
     {
       id: "leave-kpis",
@@ -24,6 +63,7 @@ const Reports = () => {
       status: "Aktif",
       color: "border-indigo-500/20 bg-indigo-500/5",
       path: "/reports/leave-kpis",
+      allowedRoles: ["Admin", "İK", "Müdür", "Yönetici", "Revir"],
     },
     {
       id: "personnel-movement",
@@ -34,8 +74,11 @@ const Reports = () => {
       status: "Aktif",
       color: "border-amber-500/20 bg-amber-500/5",
       path: "/reports/personnel-movement",
+      allowedRoles: ["Admin", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"],
     },
   ];
+
+  const visibleReports = reportCategories.filter((r) => canAccess(r.allowedRoles));
 
   return (
     <div className="w-full mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
@@ -50,7 +93,7 @@ const Reports = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-10">
-        {reportCategories.map((report) => (
+        {visibleReports.map((report) => (
           <div
             key={report.id}
             onClick={() =>
