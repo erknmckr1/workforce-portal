@@ -1,30 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/authStore";
+import { useConfirm } from "@/providers/ConfirmProvider";
 import type { MilyemLayoutOutletContext } from "@/components/layout/MilyemRaporuLayout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import {
-  AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
   CheckCircle2,
   Clock,
+  Database,
   Download,
   Eye,
   FlaskConical,
   Hash,
   Layers,
+  Loader2,
   Mail,
   Plus,
   RotateCcw,
-  Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type {
   MilyemActionLog,
@@ -34,21 +35,28 @@ import type {
   MilyemMaterialRule,
   MilyemOrderOverride,
 } from "@/types/milyem";
+import { DEFAULT_MILYEM_RULES } from "@/data/milyemSampleData";
 import {
+  bulkImportMilyemRulesApi,
+  createMilyemRuleApi,
+  deleteMilyemRuleApi,
   evaluateMilyemOrders,
   exportMilyemReportToExcel,
+  fetchMilyemRulesFromApi,
   formatDiff,
   formatMilyem,
   formatRuleSummary,
   getColorLabel,
   loadActionLogs,
   loadMilyemDataset,
-  loadMilyemRules,
   loadOrderOverrides,
+  parseToleranceExcelFile,
   resetAllMilyemDemoData,
   saveActionLogs,
-  saveMilyemRules,
   saveOrderOverrides,
+  toggleMilyemRuleApi,
+  updateMilyemRuleApi,
+  type MilyemRuleUpsertPayload,
 } from "@/services/milyemService";
 import SmartGridTable, {
   filterSmartGridData,
@@ -77,6 +85,16 @@ type MilyemColumnKey =
   | "note"
   | "actions";
 
+type RuleTableColumnKey =
+  | "materialNo"
+  | "materialDescription"
+  | "minLimit"
+  | "maxLimit"
+  | "band"
+  | "updatedBy"
+  | "isActive"
+  | "actions";
+
 function formatShortTrDate(iso: string | null | undefined): string {
   if (!iso || iso === "-") return "—";
   const parts = iso.slice(0, 10).split("-");
@@ -88,22 +106,28 @@ const EVAL_STATUS_LABEL: Record<MilyemEvalStatus, string> = {
   LOW: "Standart Altı",
   HIGH: "Standart Üstü",
   PENDING_LAB: "Analiz Bekliyor",
+  NO_RULE: "Kural Tanımsız",
   NORMAL: "Normal",
+};
+
+const extractApiError = (err: unknown, fallback: string): string => {
+  const anyErr = err as { response?: { data?: { message?: string } }; message?: string };
+  return anyErr?.response?.data?.message || anyErr?.message || fallback;
 };
 
 export default function MilyemKontrolPage() {
   const outletContext = useOutletContext<MilyemLayoutOutletContext | null>();
   const { user } = useAuthStore();
+  const { confirm } = useConfirm();
+  const queryClient = useQueryClient();
+
   const currentUserName = user
     ? `${user.name} ${user.surname}`.trim()
     : "Kat Mühendisi";
 
-  // --- PERSISTED PROTOTYPE STATE ---
+  // --- STATİK ÖRNEK RAPOR VERİSİ (SAP canlı çekim gelince API'ye dönecek) ---
   const [dataset, setDataset] = useState<MilyemDataset>(() =>
     loadMilyemDataset()
-  );
-  const [rules, setRules] = useState<MilyemMaterialRule[]>(() =>
-    loadMilyemRules()
   );
   const [overrides, setOverrides] = useState<
     Record<string, MilyemOrderOverride>
@@ -111,6 +135,82 @@ export default function MilyemKontrolPage() {
   const [actionLogs, setActionLogs] = useState<MilyemActionLog[]>(() =>
     loadActionLogs()
   );
+
+  // --- CANLI MSSQL MALZEME KURALLARI (/api/milyem-rules) ---
+  const {
+    data: dbRules,
+    isLoading: isRulesLoading,
+    refetch: refetchRules,
+  } = useQuery({
+    queryKey: ["milyem-rules"],
+    queryFn: fetchMilyemRulesFromApi,
+    staleTime: 1000 * 60 * 2,
+  });
+
+  const rules: MilyemMaterialRule[] = useMemo(
+    () => (dbRules && dbRules.length > 0 ? dbRules : DEFAULT_MILYEM_RULES),
+    [dbRules]
+  );
+
+  const createRuleMutation = useMutation({
+    mutationFn: (payload: MilyemRuleUpsertPayload) =>
+      createMilyemRuleApi(payload),
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-rules"] });
+      toast.success(`${created.materialNo} tolerans kuralı veritabanına kaydedildi.`);
+    },
+  });
+
+  const updateRuleMutation = useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: Partial<MilyemRuleUpsertPayload>;
+    }) => updateMilyemRuleApi(id, payload),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-rules"] });
+      toast.success(
+        updated.materialNo === "*"
+          ? "Genel varsayılan kural güncellendi."
+          : `${updated.materialNo} kuralı güncellendi.`
+      );
+    },
+  });
+
+  const toggleRuleMutation = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      toggleMilyemRuleApi(id, isActive),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-rules"] });
+    },
+    onError: (err) => {
+      toast.error(extractApiError(err, "Kural durumu değiştirilemedi."));
+    },
+  });
+
+  const deleteRuleMutation = useMutation({
+    mutationFn: (id: string) => deleteMilyemRuleApi(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-rules"] });
+      toast.success("Malzeme kuralı veritabanından silindi.");
+    },
+    onError: (err) => {
+      toast.error(extractApiError(err, "Kural silinemedi."));
+    },
+  });
+
+  const bulkImportMutation = useMutation({
+    mutationFn: bulkImportMilyemRulesApi,
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-rules"] });
+      toast.success(res.message);
+    },
+    onError: (err) => {
+      toast.error(extractApiError(err, "Toplu kural aktarımı başarısız oldu."));
+    },
+  });
 
   // --- UI / FILTER STATE ---
   const [activeTab, setActiveTab] = useState<"report" | "rules">("report");
@@ -124,7 +224,6 @@ export default function MilyemKontrolPage() {
   );
   const [globalFilter, setGlobalFilter] = useState("");
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
-  const [ruleSearch, setRuleSearch] = useState("");
 
   // --- MODALS ---
   const [detailRowKey, setDetailRowKey] = useState<string | null>(null);
@@ -138,6 +237,8 @@ export default function MilyemKontrolPage() {
   } | null>(null);
   const [mailModalOpen, setMailModalOpen] = useState(false);
   const [mailTargetRowKeys, setMailTargetRowKeys] = useState<string[]>([]);
+
+  const toleranceFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // --- EVALUATED ORDERS (Her ZLAB ölçümü ayrı satır) ---
   const evaluatedOrders = useMemo(
@@ -175,17 +276,6 @@ export default function MilyemKontrolPage() {
       .sort((a, b) => a.materialNo.localeCompare(b.materialNo));
   }, [evaluatedOrders]);
 
-  const materialsWithoutRule = useMemo(() => {
-    const ruledSet = new Set(
-      rules
-        .filter((r) => r.materialNo !== "*")
-        .map((r) => r.materialNo.toUpperCase())
-    );
-    return availableMaterials.filter(
-      (m) => !ruledSet.has(m.materialNo.toUpperCase())
-    );
-  }, [availableMaterials, rules]);
-
   // --- TARİH SÜTUNU FİLTRELİ SİPARİŞLER (KPI'lar bu sete göre hesaplanır) ---
   const dateFilteredOrders = useMemo(() => {
     const prodRange = parseDateRangeFilter(columnFilters.productionDate);
@@ -222,6 +312,7 @@ export default function MilyemKontrolPage() {
     let low = 0;
     let high = 0;
     let pending = 0;
+    let noRule = 0;
     const uniqueOrders = new Set<string>();
 
     for (const o of dateFilteredOrders) {
@@ -229,6 +320,7 @@ export default function MilyemKontrolPage() {
       if (o.evalStatus === "NORMAL") normal++;
       else if (o.evalStatus === "LOW") low++;
       else if (o.evalStatus === "HIGH") high++;
+      else if (o.evalStatus === "NO_RULE") noRule++;
       else pending++;
     }
 
@@ -239,25 +331,29 @@ export default function MilyemKontrolPage() {
       low,
       high,
       pending,
+      noRule,
     };
   }, [dateFilteredOrders]);
 
-  const openRuleEditorForOrder = (order: MilyemEvaluatedOrder) => {
-    const existing = rules.find(
-      (r) => r.materialNo.toUpperCase() === order.materialNo.toUpperCase()
-    );
-    if (existing) {
-      setEditingRule(existing);
-      setPresetMaterial(null);
-    } else {
-      setEditingRule(null);
-      setPresetMaterial({
-        materialNo: order.materialNo,
-        materialShortText: order.materialShortText,
-      });
-    }
-    setRuleModalOpen(true);
-  };
+  const openRuleEditorForOrder = useCallback(
+    (order: MilyemEvaluatedOrder) => {
+      const existing = rules.find(
+        (r) => r.materialNo.toUpperCase() === order.materialNo.toUpperCase()
+      );
+      if (existing) {
+        setEditingRule(existing);
+        setPresetMaterial(null);
+      } else {
+        setEditingRule(null);
+        setPresetMaterial({
+          materialNo: order.materialNo,
+          materialShortText: order.materialShortText,
+        });
+      }
+      setRuleModalOpen(true);
+    },
+    [rules]
+  );
 
   const toggleSelectRow = (rowKey: string) => {
     setSelectedRowKeys((prev) =>
@@ -267,7 +363,7 @@ export default function MilyemKontrolPage() {
     );
   };
 
-  // --- TABLE COLUMNS FOR SMART GRID TABLE ---
+  // --- TABLE COLUMNS FOR REPORT SMART GRID TABLE ---
   const preFilteredOrders = useMemo(() => {
     return dateFilteredOrders.filter((o) => {
       if (statusFilter !== "ALL" && o.evalStatus !== statusFilter) return false;
@@ -277,7 +373,9 @@ export default function MilyemKontrolPage() {
     });
   }, [dateFilteredOrders, statusFilter, caratFilter, colorFilter]);
 
-  const columns = useMemo<SmartGridColumn<MilyemEvaluatedOrder, MilyemColumnKey>[]>(
+  const columns = useMemo<
+    SmartGridColumn<MilyemEvaluatedOrder, MilyemColumnKey>[]
+  >(
     () => [
       {
         key: "select",
@@ -306,7 +404,9 @@ export default function MilyemKontrolPage() {
                   prev.filter((id) => !ids.includes(id))
                 );
               } else {
-                setSelectedRowKeys(Array.from(new Set([...selectedRowKeys, ...ids])));
+                setSelectedRowKeys(
+                  Array.from(new Set([...selectedRowKeys, ...ids]))
+                );
               }
             }}
             className="cursor-pointer accent-amber-600"
@@ -447,29 +547,20 @@ export default function MilyemKontrolPage() {
       {
         key: "labMilyem",
         label: "Lab Milyem",
-        width: "145px",
+        width: "120px",
         align: "right",
         filterValue: (o) =>
-          o.labMilyem !== null
-            ? `${formatMilyem(o.labMilyem, 1)} ${o.readingTag}`
-            : "Bekliyor",
+          o.labMilyem !== null ? formatMilyem(o.labMilyem, 1) : "Bekliyor",
         sortValue: (o) => o.labMilyem,
         renderCell: (order) => (
-          <div className="flex items-center justify-end gap-1.5">
-            {order.hasMultipleReadings && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[9px] font-black leading-none shrink-0">
-                {order.readingTag || `${order.readingIndex}/${order.readingTotal}`}
+          <div className="flex items-center justify-end font-mono font-black text-foreground">
+            {order.labMilyem !== null ? (
+              formatMilyem(order.labMilyem, 1)
+            ) : (
+              <span className="text-amber-600 dark:text-amber-400 text-[11px] font-bold">
+                Bekliyor
               </span>
             )}
-            <span className="font-mono font-black text-foreground">
-              {order.labMilyem !== null ? (
-                formatMilyem(order.labMilyem, 1)
-              ) : (
-                <span className="text-amber-600 dark:text-amber-400 text-[11px] font-bold">
-                  Bekliyor
-                </span>
-              )}
-            </span>
           </div>
         ),
       },
@@ -506,7 +597,8 @@ export default function MilyemKontrolPage() {
             LOW: 1,
             HIGH: 2,
             PENDING_LAB: 3,
-            NORMAL: 4,
+            NO_RULE: 4,
+            NORMAL: 5,
           };
           return rank[o.evalStatus];
         },
@@ -527,6 +619,11 @@ export default function MilyemKontrolPage() {
                 Bekliyor
               </span>
             )}
+            {order.evalStatus === "NO_RULE" && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-muted text-muted-foreground border border-border whitespace-nowrap">
+                Kural Tanımsız
+              </span>
+            )}
             {order.evalStatus === "NORMAL" && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                 Normal
@@ -540,7 +637,7 @@ export default function MilyemKontrolPage() {
         label: "Uygulanan Kural",
         width: "185px",
         filterValue: (o) =>
-          `${o.isCustomRule ? "Özel" : "Genel"} ${formatRuleSummary(o.appliedRule)}`,
+          o.appliedRule ? formatRuleSummary(o.appliedRule) : "Kural Tanımsız",
         renderCell: (order) => (
           <div
             className="flex items-center min-w-0"
@@ -551,14 +648,19 @@ export default function MilyemKontrolPage() {
               onClick={() => openRuleEditorForOrder(order)}
               className={cn(
                 "px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer truncate max-w-full",
-                order.isCustomRule
+                order.appliedRule
                   ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                  : "bg-secondary/70 text-muted-foreground border-border hover:text-foreground"
+                  : "bg-muted/60 text-muted-foreground border-dashed border-border hover:border-amber-500/50 hover:text-foreground"
               )}
-              title="Bu malzeme için kural tanımla veya düzenle"
+              title={
+                order.appliedRule
+                  ? "Malzeme ZMIN–ZMAX kuralını düzenle"
+                  : "Bu malzeme için DB'ye ZMIN–ZMAX kuralı ekle"
+              }
             >
-              {order.isCustomRule ? "Özel" : "Genel"} ·{" "}
-              {formatRuleSummary(order.appliedRule)}
+              {order.appliedRule
+                ? formatRuleSummary(order.appliedRule)
+                : "+ Kural Ekle"}
             </button>
           </div>
         ),
@@ -566,11 +668,19 @@ export default function MilyemKontrolPage() {
       {
         key: "note",
         label: "Açıklama",
-        width: "minmax(170px, 1fr)",
+        width: "minmax(180px, 1fr)",
         filterValue: (o) =>
-          `${o.note} ${o.lastMailedAt ? "mail gönderildi" : ""}`,
+          `${o.readingTag} ${o.note} ${o.lastMailedAt ? "mail gönderildi" : ""}`,
         renderCell: (order) => (
           <div className="flex items-center gap-1.5 min-w-0">
+            {order.readingTag && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-[9px] font-black leading-none shrink-0"
+                title={`ZLABR Ölçüm Açıklaması: ${order.readingTag}`}
+              >
+                {order.readingTag}
+              </span>
+            )}
             {order.lastMailedAt && (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 text-[9px] font-black shrink-0"
@@ -587,7 +697,8 @@ export default function MilyemKontrolPage() {
               )}
               title={order.note || undefined}
             >
-              {order.note || "—"}
+              {order.note ||
+                (!order.readingTag && !order.lastMailedAt ? "—" : "")}
             </span>
           </div>
         ),
@@ -620,7 +731,7 @@ export default function MilyemKontrolPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [preFilteredOrders, selectedRowKeys, rules, overrides]
+    [preFilteredOrders, selectedRowKeys, rules, overrides, openRuleEditorForOrder]
   );
 
   // Excel indirme ve sayaç için aynı SmartGrid filtresini kullan
@@ -649,25 +760,185 @@ export default function MilyemKontrolPage() {
     [evaluatedOrders, mailTargetRowKeys]
   );
 
-  const globalRule = useMemo(
-    () => rules.find((r) => r.materialNo === "*") || null,
+  const customRules = useMemo(
+    () =>
+      rules
+        .filter((r) => r.materialNo !== "*")
+        .sort((a, b) => a.materialNo.localeCompare(b.materialNo)),
     [rules]
   );
 
-  const customRules = useMemo(() => {
-    const q = ruleSearch.trim().toLowerCase();
-    return rules
-      .filter((r) => r.materialNo !== "*")
-      .filter((r) => {
-        if (!q) return true;
-        return (
-          r.materialNo.toLowerCase().includes(q) ||
-          (r.materialDescription || "").toLowerCase().includes(q) ||
-          (r.note || "").toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => a.materialNo.localeCompare(b.materialNo));
-  }, [rules, ruleSearch]);
+  const handleDeleteRule = useCallback(
+    async (rule: MilyemMaterialRule) => {
+      if (rule.materialNo === "*") return;
+      const accepted = await confirm({
+        title: "Malzeme Kuralını Sil",
+        description: `${rule.materialNo} (${formatRuleSummary(rule)}) kuralı veritabanından kalıcı olarak silinecek. Devam edilsin mi?`,
+        confirmText: "Evet, Sil",
+        cancelText: "Vazgeç",
+        variant: "destructive",
+      });
+      if (!accepted) return;
+      deleteRuleMutation.mutate(rule.id);
+    },
+    [confirm, deleteRuleMutation]
+  );
+
+  // --- TABLE COLUMNS FOR RULES MANAGEMENT SMART GRID TABLE ---
+  const ruleColumns = useMemo<
+    SmartGridColumn<MilyemMaterialRule, RuleTableColumnKey>[]
+  >(
+    () => [
+      {
+        key: "materialNo",
+        label: "Malzeme Kodu (MATNR)",
+        width: "165px",
+        filterValue: (r) => r.materialNo,
+        sortValue: (r) => r.materialNo,
+        renderCell: (rule) => (
+          <div className="flex items-center font-mono font-black text-primary min-w-0">
+            <span className="truncate">{rule.materialNo}</span>
+          </div>
+        ),
+      },
+      {
+        key: "materialDescription",
+        label: "Açıklama / Not",
+        width: "minmax(200px, 1.4fr)",
+        filterValue: (r) =>
+          `${r.materialDescription || ""} ${r.note || ""}`.trim(),
+        sortValue: (r) => r.materialDescription || r.note || "",
+        renderCell: (rule) => (
+          <div className="flex flex-col justify-center min-w-0">
+            <span className="truncate text-foreground font-medium text-[11px]">
+              {rule.materialDescription || rule.note || "—"}
+            </span>
+            {rule.materialDescription && rule.note && (
+              <span className="truncate text-[10px] text-muted-foreground">
+                {rule.note}
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "minLimit",
+        label: "Alt Limit (ZMIN)",
+        width: "130px",
+        align: "right",
+        filterValue: (r) => String(r.minLimit),
+        sortValue: (r) => r.minLimit,
+        renderCell: (rule) => (
+          <div className="flex items-center justify-end font-mono font-black text-red-600 dark:text-red-400">
+            {formatMilyem(rule.minLimit, 2)}
+          </div>
+        ),
+      },
+      {
+        key: "maxLimit",
+        label: "Üst Limit (ZMAX)",
+        width: "130px",
+        align: "right",
+        filterValue: (r) => String(r.maxLimit),
+        sortValue: (r) => r.maxLimit,
+        renderCell: (rule) => (
+          <div className="flex items-center justify-end font-mono font-black text-blue-600 dark:text-blue-400">
+            {formatMilyem(rule.maxLimit, 2)}
+          </div>
+        ),
+      },
+      {
+        key: "band",
+        label: "Bant",
+        width: "85px",
+        align: "right",
+        filterValue: (r) => (r.maxLimit - r.minLimit).toFixed(2),
+        sortValue: (r) => Number((r.maxLimit - r.minLimit).toFixed(4)),
+        renderCell: (rule) => (
+          <div className="flex items-center justify-end font-mono text-[11px] font-semibold text-muted-foreground">
+            {(rule.maxLimit - rule.minLimit).toLocaleString("tr-TR", {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 2,
+            })}
+          </div>
+        ),
+      },
+      {
+        key: "updatedBy",
+        label: "Güncelleyen",
+        width: "145px",
+        filterValue: (r) => r.updatedBy || r.createdBy || "",
+        sortValue: (r) => r.updatedBy || r.createdBy || "",
+        renderCell: (rule) => (
+          <div className="flex items-center text-[11px] text-muted-foreground truncate">
+            {rule.updatedBy || rule.createdBy || "—"}
+          </div>
+        ),
+      },
+      {
+        key: "isActive",
+        label: "Aktif",
+        width: "75px",
+        align: "center",
+        filterable: false,
+        sortValue: (r) => (r.isActive ? 1 : 0),
+        renderCell: (rule) => (
+          <div
+            className="flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Switch
+              checked={rule.isActive}
+              disabled={toggleRuleMutation.isPending}
+              onCheckedChange={(checked) =>
+                toggleRuleMutation.mutate({ id: rule.id, isActive: checked })
+              }
+            />
+          </div>
+        ),
+      },
+      {
+        key: "actions",
+        label: "İşlem",
+        width: "110px",
+        align: "right",
+        filterable: false,
+        sortable: false,
+        renderCell: (rule) => (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setEditingRule(rule);
+                setPresetMaterial(null);
+                setRuleModalOpen(true);
+              }}
+              className="h-7 px-2 text-xs font-bold"
+            >
+              Düzenle
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={deleteRuleMutation.isPending}
+              onClick={() => handleDeleteRule(rule)}
+              className="h-7 px-1.5 text-red-600 hover:text-red-700 hover:bg-red-500/10"
+              title="Kuralı Sil"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [toggleRuleMutation, deleteRuleMutation.isPending, handleDeleteRule]
+  );
 
   // --- HANDLERS ---
 
@@ -714,65 +985,48 @@ export default function MilyemKontrolPage() {
     toast.success(`#${orderNo} kaydı güncellendi.`);
   };
 
-  const handleSaveRule = (
+  const handleSaveRule = async (
     rulePayload: Omit<MilyemMaterialRule, "id" | "updatedAt">,
     existingId?: string
   ) => {
-    const now = new Date().toISOString();
-    let nextRules: MilyemMaterialRule[];
+    const payload: MilyemRuleUpsertPayload = {
+      materialNo: rulePayload.materialNo,
+      materialDescription: rulePayload.materialDescription,
+      ruleType: rulePayload.ruleType,
+      minLimit: rulePayload.minLimit,
+      maxLimit: rulePayload.maxLimit,
+      isActive: rulePayload.isActive,
+      note: rulePayload.note,
+    };
 
-    if (existingId) {
-      nextRules = rules.map((r) =>
-        r.id === existingId ? { ...r, ...rulePayload, updatedAt: now } : r
-      );
-      toast.success(
-        rulePayload.materialNo === "*"
-          ? "Genel varsayılan kural güncellendi."
-          : `${rulePayload.materialNo} kuralı güncellendi.`
-      );
-    } else {
-      const existingByCode = rules.find(
-        (r) =>
-          r.materialNo.toUpperCase() === rulePayload.materialNo.toUpperCase()
-      );
-      if (existingByCode) {
-        nextRules = rules.map((r) =>
-          r.id === existingByCode.id
-            ? { ...r, ...rulePayload, updatedAt: now }
-            : r
-        );
-        toast.success(`${rulePayload.materialNo} mevcut kuralı güncellendi.`);
+    try {
+      if (existingId && /^\d+$/.test(existingId)) {
+        await updateRuleMutation.mutateAsync({ id: existingId, payload });
       } else {
-        const newRule: MilyemMaterialRule = {
-          ...rulePayload,
-          id: `rule-${Date.now()}`,
-          updatedAt: now,
-        };
-        nextRules = [...rules, newRule];
-        toast.success(`${rulePayload.materialNo} için özel kural eklendi.`);
+        await createRuleMutation.mutateAsync(payload);
       }
+    } catch (err) {
+      throw new Error(extractApiError(err, "Kural kaydedilemedi."));
     }
-
-    setRules(nextRules);
-    saveMilyemRules(nextRules);
   };
 
-  const handleToggleRuleActive = (ruleId: string, active: boolean) => {
-    const nextRules = rules.map((r) =>
-      r.id === ruleId
-        ? { ...r, isActive: active, updatedAt: new Date().toISOString() }
-        : r
-    );
-    setRules(nextRules);
-    saveMilyemRules(nextRules);
-  };
+  const handleToleranceExcelUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
 
-  const handleDeleteRule = (rule: MilyemMaterialRule) => {
-    if (rule.materialNo === "*") return;
-    const nextRules = rules.filter((r) => r.id !== rule.id);
-    setRules(nextRules);
-    saveMilyemRules(nextRules);
-    toast.success(`${rule.materialNo} özel kuralı silindi.`);
+    try {
+      const items = await parseToleranceExcelFile(file);
+      await bulkImportMutation.mutateAsync(items);
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Excel dosyası okunurken bir hata oluştu."
+      );
+    }
   };
 
   const handleOpenBatchMail = useCallback(() => {
@@ -845,7 +1099,6 @@ export default function MilyemKontrolPage() {
   const handleResetDemo = useCallback(() => {
     resetAllMilyemDemoData();
     setDataset(loadMilyemDataset());
-    setRules(loadMilyemRules());
     setOverrides({});
     setActionLogs([]);
     setSelectedRowKeys([]);
@@ -854,8 +1107,9 @@ export default function MilyemKontrolPage() {
     setColorFilter("ALL");
     setColumnFilters({});
     setGlobalFilter("");
-    toast.success("Örnek veri ve kurallar başlangıç haline sıfırlandı.");
-  }, []);
+    refetchRules();
+    toast.success("Yerel demo notları ve filtreler sıfırlandı.");
+  }, [refetchRules]);
 
   const handleExportExcel = useCallback(() => {
     exportMilyemReportToExcel(filteredOrders, dataset.sourceLabel);
@@ -902,7 +1156,7 @@ export default function MilyemKontrolPage() {
           variant="ghost"
           size="sm"
           onClick={handleResetDemo}
-          title="Örnek veriyi ve kuralları başlangıç haline döndür"
+          title="Filtreleri ve yerel notları sıfırla"
           className="h-7 sm:h-8 px-2 gap-1 text-[11px] text-muted-foreground hover:text-foreground"
         >
           <RotateCcw className="w-3.5 h-3.5" />
@@ -934,7 +1188,7 @@ export default function MilyemKontrolPage() {
 
   return (
     <div className="flex flex-col gap-2.5 h-full overflow-hidden">
-      {/* KPI KARTLARI (Kompakt, Tıklanabilir Filtre) */}
+      {/* KPI KARTLARI (Kompakt, Tarih Filtresine Duyarlı, Tıklanabilir) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 shrink-0">
         <button
           type="button"
@@ -1077,7 +1331,7 @@ export default function MilyemKontrolPage() {
         </button>
       </div>
 
-      {/* SEKMELER: RAPOR TABLOSU & MALZEME KURALLARI */}
+      {/* SEKMELER: RAPOR TABLOSU & MALZEME KURALLARI (DB) */}
       <Tabs
         value={activeTab}
         onValueChange={(v) => setActiveTab(v as "report" | "rules")}
@@ -1097,8 +1351,7 @@ export default function MilyemKontrolPage() {
               className="gap-1.5 font-bold text-xs px-3 h-7 cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Malzeme Kuralları (
-              {rules.filter((r) => r.materialNo !== "*").length})
+              Malzeme Kuralları ({customRules.length})
             </TabsTrigger>
           </TabsList>
         </div>
@@ -1170,6 +1423,7 @@ export default function MilyemKontrolPage() {
                   <option value="LOW">Standart Altı (Kırmızı)</option>
                   <option value="HIGH">Standart Üstü (Mavi)</option>
                   <option value="PENDING_LAB">Analiz Bekliyor</option>
+                  <option value="NO_RULE">Kural Tanımsız</option>
                   <option value="NORMAL">Normal</option>
                 </select>
 
@@ -1244,213 +1498,90 @@ export default function MilyemKontrolPage() {
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
                     Analiz Bekleyen ({kpis.pending})
                   </span>
+                  {kpis.noRule > 0 && (
+                    <span className="flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-muted-foreground/50 inline-block" />
+                      Kural Tanımsız ({kpis.noRule})
+                    </span>
+                  )}
                 </div>
               ),
             }}
           />
         </TabsContent>
 
-        {/* TAB 2: MALZEME KURALLARI YÖNETİMİ */}
+        {/* TAB 2: MALZEME KURALLARI YÖNETİMİ (MSSQL CANLI) */}
         <TabsContent
           value="rules"
-          className="flex-1 min-h-0 overflow-y-auto custom-scrollbar space-y-3 mt-0 pr-0.5"
+          className="flex-1 min-h-0 flex flex-col gap-2.5 mt-0 overflow-hidden"
         >
-          {globalRule && (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Badge className="bg-amber-600 text-white text-[10px] font-black">
-                    GENEL VARSAYILAN KURAL (*)
-                  </Badge>
-                  <span className="font-mono text-sm font-black text-foreground">
-                    {formatRuleSummary(globalRule)}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Kendisine özel kural tanımlanmamış tüm malzemeler otomatik
-                  olarak bu kural ile değerlendirilir.
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setEditingRule(globalRule);
-                  setPresetMaterial(null);
-                  setRuleModalOpen(true);
-                }}
-                className="gap-1.5 font-bold text-xs shrink-0"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Varsayılanı Düzenle
-              </Button>
-            </div>
-          )}
-
-          {materialsWithoutRule.length > 0 && (
-            <div className="rounded-2xl border border-border bg-card p-4 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-muted-foreground">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                Bu Raporda Özel Kuralı Olmayan Malzemeler (
-                {materialsWithoutRule.length})
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {materialsWithoutRule.map((m) => (
-                  <button
-                    key={m.materialNo}
-                    type="button"
-                    onClick={() => {
-                      setEditingRule(null);
-                      setPresetMaterial(m);
-                      setRuleModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-muted/40 hover:bg-amber-500/15 hover:border-amber-500/40 text-xs transition-colors cursor-pointer"
-                    title={m.materialShortText}
-                  >
-                    <Plus className="w-3.5 h-3.5 text-amber-600" />
-                    <span className="font-mono font-bold">{m.materialNo}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-border bg-card overflow-hidden shadow-xs">
-            <div className="p-3 border-b border-border flex flex-wrap items-center justify-between gap-2.5 bg-muted/20">
-              <div className="relative flex-1 min-w-52 max-w-sm">
-                <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                <Input
-                  value={ruleSearch}
-                  onChange={(e) => setRuleSearch(e.target.value)}
-                  placeholder="Malzeme kodu veya açıklama ara..."
-                  className="pl-9 h-9 text-xs"
-                />
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setEditingRule(null);
-                  setPresetMaterial(null);
-                  setRuleModalOpen(true);
-                }}
-                className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs gap-1.5"
-              >
-                <Plus className="w-4 h-4" />
-                Yeni Malzeme Kuralı
-              </Button>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-border bg-muted/40 text-muted-foreground uppercase text-[11px]">
-                    <th className="py-3 px-4 text-left font-black">
-                      Malzeme Kodu
-                    </th>
-                    <th className="py-3 px-4 text-left font-black">Açıklama</th>
-                    <th className="py-3 px-4 text-left font-black">
-                      Kural Tipi
-                    </th>
-                    <th className="py-3 px-4 text-right font-black text-red-600 dark:text-red-400">
-                      Alt Limit (Kırmızı)
-                    </th>
-                    <th className="py-3 px-4 text-right font-black text-blue-600 dark:text-blue-400">
-                      Üst Limit (Mavi)
-                    </th>
-                    <th className="py-3 px-4 text-center font-black">Aktif</th>
-                    <th className="py-3 px-4 text-right font-black">İşlem</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {customRules.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="py-10 text-center text-muted-foreground"
-                      >
-                        Henüz malzeme özelinde tanımlanmış kural yok.
-                      </td>
-                    </tr>
+          {/* Malzeme Kuralları SmartGridTable (MSSQL) */}
+          <input
+            ref={toleranceFileInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            className="hidden"
+            onChange={handleToleranceExcelUpload}
+          />
+          <SmartGridTable
+            title="Malzeme Bazlı Milyem Tolerans Tablosu (MSSQL)"
+            subtitle={`Toplam ${customRules.length} malzeme kaydı · SAP MATNR / ZMIN / ZMAX uyumlu`}
+            icon={<Database size={16} className="text-amber-500" />}
+            columns={ruleColumns}
+            data={customRules}
+            getRowKey={(r) => r.id}
+            storageKeyPrefix="milyem_rules_table"
+            loading={isRulesLoading}
+            loadingText="Malzeme kuralları veritabanından yükleniyor..."
+            quickSearchPlaceholder="MATNR veya not ara..."
+            className="flex-1 min-h-0 h-full rounded-2xl p-3 sm:p-4"
+            extraHeaderActions={
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkImportMutation.isPending}
+                  onClick={() => toleranceFileInputRef.current?.click()}
+                  className="h-8 gap-1.5 text-xs font-bold"
+                  title="MATNR, ZMIN, ZMAX sütunlu Excel/CSV dosyasından toplu ekle veya güncelle"
+                >
+                  {bulkImportMutation.isPending ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    customRules.map((rule) => (
-                      <tr key={rule.id} className="hover:bg-muted/30">
-                        <td className="py-3 px-4 font-mono font-black text-foreground">
-                          {rule.materialNo}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-foreground">
-                            {rule.materialDescription || "—"}
-                          </div>
-                          {rule.note && (
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {rule.note}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] font-bold"
-                          >
-                            {rule.ruleType === "ABSOLUTE"
-                              ? "Sabit Milyem Aralığı"
-                              : "Fark Bazlı (±)"}
-                          </Badge>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-red-600 dark:text-red-400">
-                          {rule.ruleType === "ABSOLUTE"
-                            ? `< ${formatMilyem(rule.minLimit, 2)}`
-                            : `< ${formatDiff(rule.minLimit, 2)}`}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-blue-600 dark:text-blue-400">
-                          {rule.ruleType === "ABSOLUTE"
-                            ? `> ${formatMilyem(rule.maxLimit, 2)}`
-                            : `> ${formatDiff(rule.maxLimit, 2)}`}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          <Switch
-                            checked={rule.isActive}
-                            onCheckedChange={(checked) =>
-                              handleToggleRuleActive(rule.id, checked)
-                            }
-                          />
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setEditingRule(rule);
-                                setPresetMaterial(null);
-                                setRuleModalOpen(true);
-                              }}
-                              className="h-7 px-2 text-xs font-bold"
-                            >
-                              Düzenle
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleDeleteRule(rule)}
-                              className="h-7 px-2 text-red-600 hover:text-red-700 hover:bg-red-500/10"
-                              title="Kuralı Sil"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                    <Upload className="w-3.5 h-3.5" />
                   )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                  Excel&apos;den Toplu Yükle
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEditingRule(null);
+                    setPresetMaterial(null);
+                    setRuleModalOpen(true);
+                  }}
+                  className="h-8 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Yeni Malzeme Kuralı
+                </Button>
+              </>
+            }
+            getRowClassName={(rule) =>
+              cn(
+                "py-2",
+                rule.isActive
+                  ? "bg-background border-border hover:border-primary/50 text-foreground"
+                  : "bg-muted/30 border-border/50 text-muted-foreground opacity-70"
+              )
+            }
+            pagination={{
+              mode: "client",
+              pageSize: 25,
+              pageSizeOptions: [15, 25, 50, 100],
+            }}
+          />
         </TabsContent>
       </Tabs>
 
@@ -1474,6 +1605,7 @@ export default function MilyemKontrolPage() {
         presetMaterial={presetMaterial}
         availableMaterials={availableMaterials}
         orders={evaluatedOrders}
+        isSaving={createRuleMutation.isPending || updateRuleMutation.isPending}
         onSave={handleSaveRule}
       />
 

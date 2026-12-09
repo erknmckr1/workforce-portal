@@ -183,52 +183,7 @@ export const SAMPLE_MILYEM_DATASET: MilyemDataset = {
 };
 
 /**
- * Başlangıç örnek kuralları — Ekip toplantısında test edilip
- * malzeme özelinde düzenlenebilir.
+ * Kurallar canlı MSSQL (milyem_material_rules) tablosundan yüklenir.
+ * Genel varsayılan kural yoktur — her malzeme kendi ZMIN–ZMAX sınırına göre kontrol edilir.
  */
-export const DEFAULT_MILYEM_RULES: MilyemMaterialRule[] = [
-  {
-    id: "rule-default",
-    materialNo: "*",
-    materialDescription: "Genel Varsayılan Kural (Özel kuralı olmayan malzemeler)",
-    ruleType: "DIFF",
-    minLimit: -0.5,
-    maxLimit: 0.8,
-    isActive: true,
-    note: "Örnek genel tolerans — ekip onayı sonrası güncellenecektir.",
-    updatedAt: "2025-12-15T09:00:00.000Z",
-  },
-  {
-    id: "rule-ys000324-22y",
-    materialNo: "YS000324-22Y",
-    materialDescription: "İçiBoş Tvsz.Kynksz.Ast.500 mik 918 Milye",
-    ruleType: "ABSOLUTE",
-    minLimit: 917.5,
-    maxLimit: 918.8,
-    isActive: true,
-    note: "Örnek sabit aralık kuralı (22 ayar içiboş astar)",
-    updatedAt: "2025-12-15T09:00:00.000Z",
-  },
-  {
-    id: "rule-ys000058-14y",
-    materialNo: "YS000058-14Y",
-    materialDescription: "Tvsz.Kynksz.Ast.500mik.585 Milyem",
-    ruleType: "ABSOLUTE",
-    minLimit: 584.7,
-    maxLimit: 585.8,
-    isActive: true,
-    note: "Örnek sabit aralık kuralı (14 ayar standart astar)",
-    updatedAt: "2025-12-15T09:00:00.000Z",
-  },
-  {
-    id: "rule-ar001219-08y",
-    materialNo: "AR001219-08Y",
-    materialDescription: "8 YEŞİL İÇİ BOŞ ASTAR  (330 MİLYEM)",
-    ruleType: "DIFF",
-    minLimit: -0.5,
-    maxLimit: 1.0,
-    isActive: true,
-    note: "Örnek fark bazlı kural (8 ayar astar)",
-    updatedAt: "2025-12-15T09:00:00.000Z",
-  },
-];
+export const DEFAULT_MILYEM_RULES: MilyemMaterialRule[] = [];

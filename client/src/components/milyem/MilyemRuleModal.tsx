@@ -12,11 +12,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { SlidersHorizontal, ArrowDown, ArrowUp, CheckCircle2 } from "lucide-react";
+import {
+  SlidersHorizontal,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Loader2,
+} from "lucide-react";
 import type {
   MilyemEvaluatedOrder,
   MilyemMaterialRule,
-  MilyemRuleType,
 } from "@/types/milyem";
 import {
   evaluateOrderStatus,
@@ -36,7 +41,11 @@ interface MilyemRuleModalProps {
   presetMaterial?: MaterialOption | null;
   availableMaterials: MaterialOption[];
   orders: MilyemEvaluatedOrder[];
-  onSave: (rule: Omit<MilyemMaterialRule, "id" | "updatedAt">, existingId?: string) => void;
+  isSaving?: boolean;
+  onSave: (
+    rule: Omit<MilyemMaterialRule, "id" | "updatedAt">,
+    existingId?: string
+  ) => Promise<void> | void;
 }
 
 export default function MilyemRuleModal({
@@ -46,18 +55,16 @@ export default function MilyemRuleModal({
   presetMaterial,
   availableMaterials,
   orders,
+  isSaving = false,
   onSave,
 }: MilyemRuleModalProps) {
   const [materialNo, setMaterialNo] = useState("");
   const [materialDescription, setMaterialDescription] = useState("");
-  const [ruleType, setRuleType] = useState<MilyemRuleType>("DIFF");
-  const [minLimit, setMinLimit] = useState("-0.5");
-  const [maxLimit, setMaxLimit] = useState("0.8");
+  const [minLimit, setMinLimit] = useState("");
+  const [maxLimit, setMaxLimit] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  const isGlobalRule = initialRule?.materialNo === "*";
 
   useEffect(() => {
     if (!open) return;
@@ -66,7 +73,6 @@ export default function MilyemRuleModal({
     if (initialRule) {
       setMaterialNo(initialRule.materialNo);
       setMaterialDescription(initialRule.materialDescription || "");
-      setRuleType(initialRule.ruleType);
       setMinLimit(String(initialRule.minLimit));
       setMaxLimit(String(initialRule.maxLimit));
       setIsActive(initialRule.isActive);
@@ -74,89 +80,48 @@ export default function MilyemRuleModal({
     } else if (presetMaterial) {
       setMaterialNo(presetMaterial.materialNo);
       setMaterialDescription(presetMaterial.materialShortText);
-      // İlgili malzemenin ayarlanan milyemine göre makul başlangıç değerleri
-      const sampleOrder = orders.find(
-        (o) => o.materialNo === presetMaterial.materialNo
-      );
-      setRuleType("DIFF");
-      setMinLimit("-0.5");
-      setMaxLimit("0.5");
+      setMinLimit("");
+      setMaxLimit("");
       setIsActive(true);
-      setNote(
-        sampleOrder
-          ? `Ayarlanan referans: ~${formatMilyem(sampleOrder.ayarlananMilyem, 1)} milyem`
-          : ""
-      );
+      setNote("");
     } else {
       setMaterialNo("");
       setMaterialDescription("");
-      setRuleType("DIFF");
-      setMinLimit("-0.5");
-      setMaxLimit("0.5");
+      setMinLimit("");
+      setMaxLimit("");
       setIsActive(true);
       setNote("");
     }
-  }, [open, initialRule, presetMaterial, orders]);
-
-  const handleRuleTypeSwitch = (nextType: MilyemRuleType) => {
-    setRuleType(nextType);
-    if (nextType === "ABSOLUTE") {
-      const sampleOrder = orders.find(
-        (o) => o.materialNo.toUpperCase() === materialNo.trim().toUpperCase()
-      );
-      if (sampleOrder && sampleOrder.ayarlananMilyem > 0) {
-        const base = Math.round(sampleOrder.ayarlananMilyem * 10) / 10;
-        setMinLimit((base - 0.5).toFixed(1));
-        setMaxLimit((base + 0.5).toFixed(1));
-      } else {
-        setMinLimit("584.5");
-        setMaxLimit("585.5");
-      }
-    } else {
-      setMinLimit("-0.5");
-      setMaxLimit("0.5");
-    }
-  };
+  }, [open, initialRule, presetMaterial]);
 
   const handleMaterialSelect = (selectedCode: string) => {
     setMaterialNo(selectedCode);
     const found = availableMaterials.find((m) => m.materialNo === selectedCode);
     if (found) {
       setMaterialDescription(found.materialShortText);
-      if (ruleType === "ABSOLUTE") {
-        const sampleOrder = orders.find((o) => o.materialNo === selectedCode);
-        if (sampleOrder && sampleOrder.ayarlananMilyem > 0) {
-          const base = Math.round(sampleOrder.ayarlananMilyem * 10) / 10;
-          setMinLimit((base - 0.5).toFixed(1));
-          setMaxLimit((base + 0.5).toFixed(1));
-        }
-      }
     }
   };
 
   // Canlı etki önizlemesi
   const previewOrders = useMemo(() => {
+    if (!minLimit.trim() || !maxLimit.trim()) return [];
     const parsedMin = Number(minLimit.replace(",", "."));
     const parsedMax = Number(maxLimit.replace(",", "."));
     if (Number.isNaN(parsedMin) || Number.isNaN(parsedMax)) return [];
 
     const mockRule: MilyemMaterialRule = {
       id: "preview",
-      materialNo: materialNo.trim() || "*",
-      ruleType,
+      materialNo: materialNo.trim(),
+      ruleType: "ABSOLUTE",
       minLimit: parsedMin,
       maxLimit: parsedMax,
       isActive: true,
       updatedAt: "",
     };
 
-    const targetOrders =
-      materialNo.trim() === "*"
-        ? orders.filter((o) => !o.isCustomRule).slice(0, 6)
-        : orders.filter(
-            (o) =>
-              o.materialNo.toUpperCase() === materialNo.trim().toUpperCase()
-          );
+    const targetOrders = orders.filter(
+      (o) => o.materialNo.toUpperCase() === materialNo.trim().toUpperCase()
+    );
 
     return targetOrders.map((o) => ({
       rowKey: o.rowKey,
@@ -167,40 +132,52 @@ export default function MilyemRuleModal({
       fark: o.fark,
       nextStatus: evaluateOrderStatus(o.labMilyem, o.fark, mockRule),
     }));
-  }, [materialNo, ruleType, minLimit, maxLimit, orders]);
+  }, [materialNo, minLimit, maxLimit, orders]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanMat = materialNo.trim().toUpperCase();
     const parsedMin = Number(minLimit.replace(",", "."));
     const parsedMax = Number(maxLimit.replace(",", "."));
 
-    if (!cleanMat) {
-      setError("Malzeme kodu boş olamaz.");
+    if (!cleanMat || cleanMat === "*") {
+      setError("Geçerli bir malzeme kodu (MATNR) giriniz.");
       return;
     }
-    if (Number.isNaN(parsedMin) || Number.isNaN(parsedMax)) {
-      setError("Alt ve üst limit geçerli sayısal değer olmalıdır.");
+    if (
+      !minLimit.trim() ||
+      !maxLimit.trim() ||
+      Number.isNaN(parsedMin) ||
+      Number.isNaN(parsedMax)
+    ) {
+      setError("Alt limit (ZMIN) ve üst limit (ZMAX) geçerli sayısal değer olmalıdır.");
       return;
     }
     if (parsedMin > parsedMax) {
-      setError("Alt limit, üst limitten büyük olamaz.");
+      setError("Alt limit (ZMIN), üst limitten (ZMAX) büyük olamaz.");
       return;
     }
 
-    onSave(
-      {
-        materialNo: cleanMat,
-        materialDescription: materialDescription.trim(),
-        ruleType,
-        minLimit: parsedMin,
-        maxLimit: parsedMax,
-        isActive,
-        note: note.trim(),
-      },
-      initialRule?.id
-    );
-    onOpenChange(false);
+    setError(null);
+    try {
+      await onSave(
+        {
+          materialNo: cleanMat,
+          materialDescription: materialDescription.trim(),
+          ruleType: "ABSOLUTE",
+          minLimit: parsedMin,
+          maxLimit: parsedMax,
+          isActive,
+          note: note.trim(),
+        },
+        initialRule?.id
+      );
+      onOpenChange(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Kural kaydedilirken bir hata oluştu."
+      );
+    }
   };
 
   return (
@@ -210,57 +187,52 @@ export default function MilyemRuleModal({
           <DialogTitle className="flex items-center gap-2 text-lg font-black">
             <SlidersHorizontal className="w-5 h-5 text-amber-500" />
             {initialRule
-              ? isGlobalRule
-                ? "Genel Varsayılan Kuralı Düzenle"
-                : `Kuralı Düzenle: ${initialRule.materialNo}`
-              : "Malzeme Özelinde Milyem Kuralı Ekle"}
+              ? `Kuralı Düzenle: ${initialRule.materialNo}`
+              : "Yeni Malzeme Toleransı Kaydet (DB)"}
           </DialogTitle>
           <DialogDescription>
-            Malzeme bazlı alt limit (Kırmızı) ve üst limit (Mavi) eşiklerini
-            belirleyin. Kaydettiğinizde tablodaki tüm siparişler anında yeniden
-            değerlendirilir.
+            Malzemeye özgü milyem alt ve üst sınırlarını (<code>MATNR / ZMIN / ZMAX</code>) MSSQL veritabanına kaydedin.
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {!isGlobalRule && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="rule-mat-select">Mevcut Malzemeden Seç</Label>
-                <select
-                  id="rule-mat-select"
-                  value={
-                    availableMaterials.some((m) => m.materialNo === materialNo)
-                      ? materialNo
-                      : ""
-                  }
-                  onChange={(e) => handleMaterialSelect(e.target.value)}
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Listeden seçin veya elle yazın...</option>
-                  {availableMaterials.map((m) => (
-                    <option key={m.materialNo} value={m.materialNo}>
-                      {m.materialNo} — {m.materialShortText.slice(0, 32)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="rule-mat-code">Malzeme Kodu *</Label>
-                <Input
-                  id="rule-mat-code"
-                  value={materialNo}
-                  onChange={(e) => setMaterialNo(e.target.value)}
-                  placeholder="Örn: YS000324-14Y"
-                  disabled={Boolean(initialRule)}
-                  className="font-mono uppercase"
-                />
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="rule-mat-select">Rapordaki Malzemeden Seç</Label>
+              <select
+                id="rule-mat-select"
+                value={
+                  availableMaterials.some((m) => m.materialNo === materialNo)
+                    ? materialNo
+                    : ""
+                }
+                onChange={(e) => handleMaterialSelect(e.target.value)}
+                disabled={Boolean(initialRule)}
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+              >
+                <option value="">Listeden seçin veya elle yazın...</option>
+                {availableMaterials.map((m) => (
+                  <option key={m.materialNo} value={m.materialNo}>
+                    {m.materialNo} — {m.materialShortText.slice(0, 30)}
+                  </option>
+                ))}
+              </select>
             </div>
-          )}
+            <div className="space-y-1.5">
+              <Label htmlFor="rule-mat-code">Malzeme Kodu (MATNR) *</Label>
+              <Input
+                id="rule-mat-code"
+                value={materialNo}
+                onChange={(e) => setMaterialNo(e.target.value)}
+                placeholder="Örn: YS000441-14Y"
+                disabled={Boolean(initialRule)}
+                className="font-mono uppercase font-bold"
+              />
+            </div>
+          </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="rule-mat-desc">Malzeme Açıklaması</Label>
+            <Label htmlFor="rule-mat-desc">Malzeme Açıklaması (Opsiyonel)</Label>
             <Input
               id="rule-mat-desc"
               value={materialDescription}
@@ -269,50 +241,7 @@ export default function MilyemRuleModal({
             />
           </div>
 
-          {/* Kural Tipi Seçimi */}
-          <div className="space-y-2">
-            <Label>Değerlendirme Yöntemi</Label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleRuleTypeSwitch("DIFF")}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                  ruleType === "DIFF"
-                    ? "border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/30"
-                    : "border-border bg-card hover:bg-muted/50"
-                }`}
-              >
-                <div className="font-bold text-xs uppercase tracking-wider text-foreground">
-                  Fark Bazlı (± Tolerans)
-                </div>
-                <div className="text-[11px] text-muted-foreground mt-0.5">
-                  Lab − Ayarlanan farkına göre (örn. -0,5 / +0,5)
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={isGlobalRule}
-                onClick={() => handleRuleTypeSwitch("ABSOLUTE")}
-                className={`p-3 rounded-xl border text-left transition-all ${
-                  isGlobalRule
-                    ? "opacity-40 cursor-not-allowed border-border"
-                    : ruleType === "ABSOLUTE"
-                      ? "border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/30 cursor-pointer"
-                      : "border-border bg-card hover:bg-muted/50 cursor-pointer"
-                }`}
-              >
-                <div className="font-bold text-xs uppercase tracking-wider text-foreground">
-                  Sabit Milyem Aralığı
-                </div>
-                <div className="text-[11px] text-muted-foreground mt-0.5">
-                  Doğrudan Lab milyemine göre (örn. 584,7 – 585,8)
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Limit Değerleri */}
+          {/* Limit Değerleri (ZMIN - ZMAX) */}
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3 rounded-xl border border-red-500/30 bg-red-500/5 space-y-1.5">
               <Label
@@ -320,22 +249,21 @@ export default function MilyemRuleModal({
                 className="flex items-center gap-1.5 text-red-600 dark:text-red-400 font-bold text-xs"
               >
                 <ArrowDown className="w-3.5 h-3.5" />
-                {ruleType === "DIFF"
-                  ? "Alt Fark Limiti (Kırmızı)"
-                  : "Minimum Milyem (Kırmızı)"}
+                Alt Limit — ZMIN (Kırmızı)
               </Label>
               <Input
                 id="rule-min"
                 type="number"
-                step="0.05"
+                step="0.1"
+                placeholder="Örn: 584,7"
                 value={minLimit}
                 onChange={(e) => setMinLimit(e.target.value)}
                 className="font-mono font-bold"
               />
               <p className="text-[10px] text-muted-foreground">
-                {ruleType === "DIFF"
-                  ? `Fark < ${minLimit} ise satır KIRMIZI olur`
-                  : `Lab < ${minLimit} ise satır KIRMIZI olur`}
+                {minLimit.trim()
+                  ? `Lab Milyem < ${minLimit} ise satır KIRMIZI olur`
+                  : "Laboratuvar alt sınır değeri"}
               </p>
             </div>
 
@@ -345,22 +273,21 @@ export default function MilyemRuleModal({
                 className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-bold text-xs"
               >
                 <ArrowUp className="w-3.5 h-3.5" />
-                {ruleType === "DIFF"
-                  ? "Üst Fark Limiti (Mavi)"
-                  : "Maksimum Milyem (Mavi)"}
+                Üst Limit — ZMAX (Mavi)
               </Label>
               <Input
                 id="rule-max"
                 type="number"
-                step="0.05"
+                step="0.1"
+                placeholder="Örn: 586,5"
                 value={maxLimit}
                 onChange={(e) => setMaxLimit(e.target.value)}
                 className="font-mono font-bold"
               />
               <p className="text-[10px] text-muted-foreground">
-                {ruleType === "DIFF"
-                  ? `Fark > ${maxLimit} ise satır MAVİ olur`
-                  : `Lab > ${maxLimit} ise satır MAVİ olur`}
+                {maxLimit.trim()
+                  ? `Lab Milyem > ${maxLimit} ise satır MAVİ olur`
+                  : "Laboratuvar üst sınır değeri"}
               </p>
             </div>
           </div>
@@ -372,27 +299,26 @@ export default function MilyemRuleModal({
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Örn: Müşteri / standart spesifikasyonu gereği..."
+              placeholder="Örn: SAP Z-tablosu / Kalite Güvence onayı..."
             />
           </div>
 
-          {!isGlobalRule && (
-            <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30">
-              <div>
-                <div className="text-sm font-semibold">Kural Aktif</div>
-                <div className="text-xs text-muted-foreground">
-                  Pasif yapılırsa bu malzeme için Genel Varsayılan Kural devreye girer.
-                </div>
+          <div className="flex items-center justify-between p-3 rounded-xl border border-border bg-muted/30">
+            <div>
+              <div className="text-sm font-semibold">Kural Aktif</div>
+              <div className="text-xs text-muted-foreground">
+                Pasif yapılırsa bu malzeme raporda &quot;Kural Tanımsız&quot;
+                olarak görünür.
               </div>
-              <Switch checked={isActive} onCheckedChange={setIsActive} />
             </div>
-          )}
+            <Switch checked={isActive} onCheckedChange={setIsActive} />
+          </div>
 
           {/* Canlı Önizleme */}
           {previewOrders.length > 0 && (
             <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
               <div className="text-[11px] font-black uppercase tracking-wider text-muted-foreground">
-                Mevcut Veride Canlı Önizleme ({previewOrders.length} sipariş)
+                Mevcut Veride Canlı Önizleme ({previewOrders.length} ölçüm)
               </div>
               <div className="space-y-1.5 max-h-36 overflow-y-auto">
                 {previewOrders.map((p) => (
@@ -443,16 +369,22 @@ export default function MilyemRuleModal({
             <Button
               type="button"
               variant="outline"
+              disabled={isSaving}
               onClick={() => onOpenChange(false)}
             >
               İptal
             </Button>
             <Button
               type="submit"
+              disabled={isSaving}
               className="bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5"
             >
-              <CheckCircle2 className="w-4 h-4" />
-              Kuralı Kaydet
+              {isSaving ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              Veritabanına Kaydet
             </Button>
           </DialogFooter>
         </form>

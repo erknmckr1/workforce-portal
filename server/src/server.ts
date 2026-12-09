@@ -25,7 +25,9 @@ import visitorRoutes from "./routes/visitorRoutes";
 import visitorContactRoutes from "./routes/visitorContactRoutes";
 import surveyRoutes from "./routes/surveyRoutes";
 import qualityReportRoutes from "./routes/qualityReportRoutes";
+import milyemRuleRoutes from "./routes/milyemRuleRoutes";
 import { seedInitialSurveysIfEmpty } from "./controllers/surveyController";
+import { seedInitialMilyemRulesIfEmpty } from "./controllers/milyemRuleController";
 import { ensureApplicationSchema } from "./services/schemaMigrationService";
 import path from "path";
 import fs from "fs";
@@ -72,6 +74,7 @@ app.use("/api/visitor-contacts", visitorContactRoutes);
 app.use("/api/export", exportRoutes);
 app.use("/api/surveys", surveyRoutes);
 app.use("/api/quality-report", qualityReportRoutes);
+app.use("/api/milyem-rules", milyemRuleRoutes);
 
 // Fotoğrafları frontend için /photos adresi ile dışarı aç
 const photoPath =
@@ -136,6 +139,7 @@ const startServer = async () => {
     }
 
     await seedInitialSurveysIfEmpty();
+    await seedInitialMilyemRulesIfEmpty();
 
     // Temel Sistem Rollerini Dogrula ve Eksikleri Ekle (Orn: Kalite Muhendisi)
     const baseRoles = [

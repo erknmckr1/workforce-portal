@@ -4,7 +4,8 @@ export type MilyemEvalStatus =
   | "NORMAL"
   | "LOW"
   | "HIGH"
-  | "PENDING_LAB";
+  | "PENDING_LAB"
+  | "NO_RULE";
 
 export interface MilyemMb51Item {
   orderNo: string;
@@ -55,6 +56,8 @@ export interface MilyemMaterialRule {
   maxLimit: number;
   isActive: boolean;
   note?: string;
+  createdBy?: string | null;
+  updatedBy?: string | null;
   updatedAt: string;
 }
 
@@ -92,7 +95,7 @@ export interface MilyemEvaluatedOrder {
   labMilyem: number | null;
   fark: number | null;
   evalStatus: MilyemEvalStatus;
-  appliedRule: MilyemMaterialRule;
+  appliedRule: MilyemMaterialRule | null;
   isCustomRule: boolean;
   mb51Items: MilyemMb51Item[];
   labReadings: MilyemLabReading[];

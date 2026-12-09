@@ -80,10 +80,15 @@ export default function MilyemOrderDetailModal({
               bg: "bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30",
               text: "ANALİZ BEKLENİYOR — ZLABR Kaydı Henüz Girilmemiş",
             }
-          : {
-              bg: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30",
-              text: "NORMAL — Milyem Tolerans Aralığında",
-            };
+          : order.evalStatus === "NO_RULE"
+            ? {
+                bg: "bg-muted text-muted-foreground border border-border",
+                text: "KURAL TANIMSIZ — Bu Malzeme İçin DB'de ZMIN–ZMAX Kaydı Yok",
+              }
+            : {
+                bg: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30",
+                text: "NORMAL — Milyem Tolerans Aralığında",
+              };
 
   const handleSave = () => {
     onSaveOverride(order.orderNo, {
@@ -149,8 +154,9 @@ export default function MilyemOrderDetailModal({
             {statusBanner.text}
           </span>
           <span className="opacity-90 font-mono text-[11px]">
-            {order.isCustomRule ? "Malzeme Özel Kuralı" : "Genel Varsayılan"}:{" "}
-            {formatRuleSummary(order.appliedRule)}
+            {order.appliedRule
+              ? `ZMIN–ZMAX: ${formatRuleSummary(order.appliedRule)}`
+              : "Kural Tanımsız"}
           </span>
         </div>
 

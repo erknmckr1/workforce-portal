@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import apiClient from "@/lib/api";
 import {
   DEFAULT_MILYEM_RULES,
   SAMPLE_MILYEM_DATASET,
@@ -100,16 +101,163 @@ export function resetAllMilyemDemoData(): void {
 
 // --- CORE CALCULATION & EVALUATION ENGINE ---
 
-const FALLBACK_DEFAULT_RULE: MilyemMaterialRule = {
-  id: "rule-fallback",
-  materialNo: "*",
-  materialDescription: "Genel Varsayılan Kural",
-  ruleType: "DIFF",
-  minLimit: -0.5,
-  maxLimit: 0.8,
-  isActive: true,
-  updatedAt: new Date().toISOString(),
+// --- LIVE MSSQL API CLIENT (/api/milyem-rules) ---
+
+export type MilyemRuleUpsertPayload = {
+  materialNo: string;
+  materialDescription?: string;
+  ruleType: "ABSOLUTE" | "DIFF";
+  minLimit: number;
+  maxLimit: number;
+  isActive: boolean;
+  note?: string;
 };
+
+export async function fetchMilyemRulesFromApi(): Promise<MilyemMaterialRule[]> {
+  const res = await apiClient.get<{
+    success: boolean;
+    data: MilyemMaterialRule[];
+  }>("/milyem-rules");
+  return res.data.data || [];
+}
+
+export async function createMilyemRuleApi(
+  payload: MilyemRuleUpsertPayload
+): Promise<MilyemMaterialRule> {
+  const res = await apiClient.post<{
+    success: boolean;
+    data: MilyemMaterialRule;
+  }>("/milyem-rules", payload);
+  return res.data.data;
+}
+
+export async function updateMilyemRuleApi(
+  id: string,
+  payload: Partial<MilyemRuleUpsertPayload>
+): Promise<MilyemMaterialRule> {
+  const res = await apiClient.put<{
+    success: boolean;
+    data: MilyemMaterialRule;
+  }>(`/milyem-rules/${id}`, payload);
+  return res.data.data;
+}
+
+export async function toggleMilyemRuleApi(
+  id: string,
+  isActive: boolean
+): Promise<MilyemMaterialRule> {
+  const res = await apiClient.patch<{
+    success: boolean;
+    data: MilyemMaterialRule;
+  }>(`/milyem-rules/${id}/toggle`, { isActive });
+  return res.data.data;
+}
+
+export async function deleteMilyemRuleApi(id: string): Promise<void> {
+  await apiClient.delete(`/milyem-rules/${id}`);
+}
+
+export async function bulkImportMilyemRulesApi(
+  items: Array<{
+    materialNo: string;
+    minLimit: number;
+    maxLimit: number;
+    materialDescription?: string;
+    ruleType?: "ABSOLUTE" | "DIFF";
+    note?: string;
+  }>
+): Promise<{
+  message: string;
+  stats: { inserted: number; updated: number; skipped: number };
+}> {
+  const res = await apiClient.post("/milyem-rules/bulk-import", { items });
+  return {
+    message: res.data.message,
+    stats: res.data.stats,
+  };
+}
+
+export async function parseToleranceExcelFile(
+  file: File
+): Promise<
+  Array<{
+    materialNo: string;
+    minLimit: number;
+    maxLimit: number;
+    materialDescription?: string;
+  }>
+> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array" });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  if (!firstSheet) {
+    throw new Error("Excel dosyasında okunabilir sayfa bulunamadı.");
+  }
+
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+    firstSheet,
+    { defval: "" }
+  );
+
+  const items: Array<{
+    materialNo: string;
+    minLimit: number;
+    maxLimit: number;
+    materialDescription?: string;
+  }> = [];
+
+  for (const row of rawRows) {
+    const matRaw =
+      row["MATNR"] ??
+      row["matnr"] ??
+      row["Malzeme"] ??
+      row["Malzeme Kodu"] ??
+      row["materialNo"] ??
+      "";
+    const minRaw =
+      row["ZMIN"] ??
+      row["zmin"] ??
+      row["Alt Limit"] ??
+      row["Min"] ??
+      row["minLimit"] ??
+      "";
+    const maxRaw =
+      row["ZMAX"] ??
+      row["zmax"] ??
+      row["Üst Limit"] ??
+      row["Max"] ??
+      row["maxLimit"] ??
+      "";
+    const descRaw =
+      row["Açıklama"] ??
+      row["Malzeme Açıklaması"] ??
+      row["MAKTX"] ??
+      "";
+
+    const materialNo = String(matRaw).trim().toUpperCase();
+    const minLimit = toNumber(minRaw);
+    const maxLimit = toNumber(maxRaw);
+
+    if (!materialNo || materialNo === "*" || minLimit <= 0 || maxLimit <= 0) {
+      continue;
+    }
+
+    items.push({
+      materialNo,
+      minLimit,
+      maxLimit,
+      materialDescription: String(descRaw).trim() || undefined,
+    });
+  }
+
+  if (items.length === 0) {
+    throw new Error(
+      "Geçerli MATNR, ZMIN, ZMAX satırı bulunamadı. Başlık satırının MATNR / ZMIN / ZMAX olduğundan emin olun."
+    );
+  }
+
+  return items;
+}
 
 export function extractCaratColorFromMaterial(materialNo: string): {
   carat: string;
@@ -126,17 +274,19 @@ export function extractCaratColorFromMaterial(materialNo: string): {
 export function resolveRuleForMaterial(
   materialNo: string,
   rules: MilyemMaterialRule[]
-): { rule: MilyemMaterialRule; isCustom: boolean } {
+): { rule: MilyemMaterialRule | null; isCustom: boolean } {
   const normalized = materialNo.trim().toUpperCase();
   const specific = rules.find(
-    (r) => r.isActive && r.materialNo.trim().toUpperCase() === normalized
+    (r) =>
+      r.isActive &&
+      r.materialNo !== "*" &&
+      r.materialNo.trim().toUpperCase() === normalized
   );
   if (specific) {
     return { rule: specific, isCustom: true };
   }
-  const globalDefault = rules.find((r) => r.materialNo === "*" && r.isActive);
   return {
-    rule: globalDefault || FALLBACK_DEFAULT_RULE,
+    rule: null,
     isCustom: false,
   };
 }
@@ -144,10 +294,14 @@ export function resolveRuleForMaterial(
 export function evaluateOrderStatus(
   labMilyem: number | null,
   fark: number | null,
-  rule: MilyemMaterialRule
+  rule: MilyemMaterialRule | null
 ): MilyemEvalStatus {
   if (labMilyem === null || fark === null || Number.isNaN(labMilyem)) {
     return "PENDING_LAB";
+  }
+
+  if (!rule) {
+    return "NO_RULE";
   }
 
   // Küçük floating point sapmalarını önlemek için 4 ondalığa yuvarla
@@ -317,7 +471,8 @@ export function formatGram(value: number, digits = 2): string {
   })} g`;
 }
 
-export function formatRuleSummary(rule: MilyemMaterialRule): string {
+export function formatRuleSummary(rule: MilyemMaterialRule | null): string {
+  if (!rule) return "Kural Tanımsız";
   if (rule.ruleType === "ABSOLUTE") {
     return `${formatMilyem(rule.minLimit, 1)} – ${formatMilyem(rule.maxLimit, 1)} milyem`;
   }
@@ -516,8 +671,12 @@ export function exportMilyemReportToExcel(
           ? "Standart Üstü (Mavi)"
           : o.evalStatus === "PENDING_LAB"
             ? "Analiz Bekliyor"
-            : "Normal",
-    "Uygulanan Kural": `${o.isCustomRule ? "Malzeme Özel" : "Genel"} — ${formatRuleSummary(o.appliedRule)}`,
+            : o.evalStatus === "NO_RULE"
+              ? "Kural Tanımsız"
+              : "Normal",
+    "Uygulanan Kural": o.appliedRule
+      ? formatRuleSummary(o.appliedRule)
+      : "Kural Tanımsız",
     Açıklama: o.note,
     "Mail Bildirimi": o.lastMailedAt
       ? new Date(o.lastMailedAt).toLocaleString("tr-TR")
