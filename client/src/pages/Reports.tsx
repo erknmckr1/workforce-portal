@@ -1,4 +1,4 @@
-import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical } from "lucide-react";
+import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical, Layers } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { hasPermission } from "@/lib/permissions";
@@ -29,6 +29,17 @@ const Reports = () => {
       color: "border-amber-500/20 bg-amber-500/5",
       path: "/milyem-kontrol",
       permission: "reports.milyem",
+    },
+    {
+      id: "parti-raporu",
+      title: "Parti Süre Raporu",
+      description:
+        "Tambır, Çt1, Kurutma ve Eritme aşamalarının parti/alt parti bazlı başlangıç, bitiş, medyan süre matrisi ve Excel çıktısı.",
+      icon: <Layers className="text-indigo-500" size={32} />,
+      status: "Aktif",
+      color: "border-indigo-500/20 bg-indigo-500/5",
+      path: "/parti-raporu",
+      permission: "reports.parti_takibi",
     },
     {
       id: "leave-kpis",

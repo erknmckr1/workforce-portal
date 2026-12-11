@@ -1,6 +1,7 @@
 import { Router } from "express";
 import * as MesController from "../controllers/MesController";
 import * as MesPartiController from "../controllers/MesPartiController";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
@@ -70,6 +71,12 @@ router.post("/start-process", MesController.startProcessFromSetup);
 
 // Parti Takibi (Batch Logs) Rotaları
 router.get("/parti-logs", MesPartiController.getPartiLogs);
+router.get(
+  "/parti-report",
+  requireAuth,
+  requirePermission("reports.parti_takibi"),
+  MesPartiController.getPartiReport,
+);
 router.post("/parti-logs", MesPartiController.createPartiLog);
 router.delete("/parti-logs/:id", MesPartiController.deletePartiLog);
 

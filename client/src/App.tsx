@@ -39,6 +39,7 @@ import MesScreensNavigator from "./pages/MesScreensNavigator";
 import MesQrGeneratorPage from "./pages/MesQrGeneratorPage";
 import MeasurementMonitoring from "./pages/MeasurementMonitoring";
 import PartiTakibi from "./pages/PartiTakibi";
+import PartiRaporuPage from "./pages/PartiRaporuPage";
 import HurdaTakibi from "./pages/HurdaTakibi";
 import HurdaRaporuPage from "./pages/HurdaRaporuPage";
 import Reports from "./pages/Reports";
@@ -145,6 +146,20 @@ function App() {
             {/* 2.6 Parti Takibi - Bağımsız Kiosk Terminal (Şifresiz / Doğrudan Erişim) */}
             <Route element={<PartiTakibiLayout />}>
               <Route path="/parti-takibi" element={<PartiTakibi />} />
+            </Route>
+
+            {/* 2.6.1 Parti Süre Raporu - Yetki Korumalı (reports.parti_takibi) */}
+            <Route
+              element={
+                <AuthLayoutWrapper>
+                  <ProtectedRoute requiredPermission="reports.parti_takibi" />
+                </AuthLayoutWrapper>
+              }
+            >
+              <Route element={<PartiTakibiLayout />}>
+                <Route path="/parti-raporu" element={<PartiRaporuPage />} />
+                <Route path="/reports/parti-takibi" element={<PartiRaporuPage />} />
+              </Route>
             </Route>
 
             {/* 2.7 Hurda Takibi ve Rapor Ekranı - Kendine Özgü Layout ile */}

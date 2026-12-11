@@ -8,6 +8,7 @@ export interface PermissionUserLike {
 export const REPORT_PERMISSIONS: string[] = [
   "reports.quality_control",
   "reports.milyem",
+  "reports.parti_takibi",
   "reports.leave_kpis",
   "reports.personnel_movement",
 ];

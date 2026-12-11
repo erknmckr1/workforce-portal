@@ -123,9 +123,10 @@ export const getEffectiveUserAccess = async (
 export const ensureRbacSeeded = async (): Promise<void> => {
   // 1. Katalogdaki tüm yetkileri upsert et (code bazlı, mevcut ID'lere dokunmadan)
   const codeToPermissionId = new Map<string, number>();
+  const newlyCreatedCodes = new Set<string>();
 
   for (const item of PERMISSION_CATALOG) {
-    const [perm] = await Permission.findOrCreate({
+    const [perm, created] = await Permission.findOrCreate({
       where: { code: item.code },
       defaults: {
         module: item.module,
@@ -133,6 +134,9 @@ export const ensureRbacSeeded = async (): Promise<void> => {
         label: item.label,
       },
     });
+    if (created) {
+      newlyCreatedCodes.add(item.code);
+    }
     const permAny = perm as any;
     if (permAny.module !== item.module || permAny.label !== item.label) {
       await permAny.update({ module: item.module, label: item.label });
@@ -158,12 +162,6 @@ export const ensureRbacSeeded = async (): Promise<void> => {
       catalogPermIds.has(pid),
     );
 
-    // Eğer bu rol daha önce katalog yetkileriyle kurulduysa (panelden düzenlenmiş olabilir), dokunma!
-    // Sadece Admin rolünün eksik yeni katalog yetkilerini tamamla.
-    if (hasAnyCatalogPerm && !isAdminRole(roleId, roleName)) {
-      continue;
-    }
-
     const defaultCodes = isAdminRole(roleId, roleName)
       ? ALL_CATALOG_PERMISSION_CODES
       : DEFAULT_ROLE_PERMISSIONS_BY_NAME[roleName];
@@ -172,7 +170,14 @@ export const ensureRbacSeeded = async (): Promise<void> => {
       continue;
     }
 
-    for (const code of defaultCodes) {
+    // Eğer bu rol daha önce katalog yetkileriyle kurulduysa (panelden düzenlenmiş olabilir),
+    // mevcut tercihlerine dokunma; yalnızca kataloğa YENİ eklenen yetkileri ilk kez varsayılan olarak tanımla.
+    const codesToGrant =
+      hasAnyCatalogPerm && !isAdminRole(roleId, roleName)
+        ? defaultCodes.filter((code) => newlyCreatedCodes.has(code))
+        : defaultCodes;
+
+    for (const code of codesToGrant) {
       const permId = codeToPermissionId.get(code);
       if (permId && !existingPermIds.has(permId)) {
         await RolePermission.findOrCreate({

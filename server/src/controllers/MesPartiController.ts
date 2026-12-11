@@ -229,3 +229,379 @@ export const deletePartiLog = async (req: Request, res: Response) => {
     return res.status(500).json({ message: "Silme işlemi sırasında sunucu hatası oluştu." });
   }
 };
+
+type StageKey = "tambir" | "ct1" | "kurutma" | "eritme";
+
+interface RawLogEntry {
+  id: number;
+  action_type: number;
+  action_label: string;
+  operator_id: string;
+  operator_name: string | null;
+  record_date: string;
+}
+
+interface StageCell {
+  islemId: string;
+  label: string;
+  startAt: string | null;
+  endAt: string | null;
+  durationSeconds: number | null;
+  startOperator: string | null;
+  endOperator: string | null;
+  status: "COMPLETED" | "IN_PROGRESS" | "MISSING_START" | "EMPTY";
+  logCount: number;
+  hasAnomaly: boolean;
+  anomalyReason: string | null;
+  logs: RawLogEntry[];
+}
+
+const STAGE_DEFINITIONS: Array<{ key: StageKey; id: string; label: string }> = [
+  { key: "tambir", id: "1", label: "Tambır" },
+  { key: "ct1", id: "2", label: "Çt1" },
+  { key: "kurutma", id: "3", label: "Kurutma" },
+  { key: "eritme", id: "4", label: "Eritme" },
+];
+
+const buildStageCell = (
+  islemId: string,
+  label: string,
+  stageLogs: Array<{
+    id: number;
+    action_type: number;
+    action_label: string | null;
+    operator_id: string;
+    operator_name: string | null;
+    record_date: Date;
+  }>
+): StageCell => {
+  const sorted = [...stageLogs].sort(
+    (a, b) => new Date(a.record_date).getTime() - new Date(b.record_date).getTime()
+  );
+
+  const rawLogs: RawLogEntry[] = sorted.map((l) => ({
+    id: l.id,
+    action_type: Number(l.action_type),
+    action_label:
+      l.action_label || PARTI_ACTION_LABELS[Number(l.action_type)] || `Durum ${l.action_type}`,
+    operator_id: l.operator_id,
+    operator_name: l.operator_name || null,
+    record_date: new Date(l.record_date).toISOString(),
+  }));
+
+  if (sorted.length === 0) {
+    return {
+      islemId,
+      label,
+      startAt: null,
+      endAt: null,
+      durationSeconds: null,
+      startOperator: null,
+      endOperator: null,
+      status: "EMPTY",
+      logCount: 0,
+      hasAnomaly: false,
+      anomalyReason: null,
+      logs: [],
+    };
+  }
+
+  const starts = sorted.filter((l) => Number(l.action_type) === PartiActionType.BASLA);
+  const ends = sorted.filter((l) => Number(l.action_type) === PartiActionType.BITIR);
+
+  const firstStart = starts[0] || null;
+  let matchedEnd: (typeof sorted)[number] | null = null;
+
+  if (firstStart) {
+    const startMs = new Date(firstStart.record_date).getTime();
+    matchedEnd =
+      ends.find((e) => new Date(e.record_date).getTime() >= startMs) || null;
+  } else if (ends.length > 0) {
+    matchedEnd = ends[0];
+  }
+
+  let status: StageCell["status"] = "EMPTY";
+  let durationSeconds: number | null = null;
+  const anomalyReasons: string[] = [];
+
+  if (firstStart && matchedEnd) {
+    status = "COMPLETED";
+    const diffMs =
+      new Date(matchedEnd.record_date).getTime() -
+      new Date(firstStart.record_date).getTime();
+    durationSeconds = Math.max(0, Math.round(diffMs / 1000));
+    if (durationSeconds < 60) {
+      anomalyReasons.push("1 dakikadan kısa işlem süresi");
+    }
+  } else if (firstStart && !matchedEnd) {
+    status = "IN_PROGRESS";
+  } else if (!firstStart && matchedEnd) {
+    status = "MISSING_START";
+    anomalyReasons.push("Başlangıç (BAŞLADI) kaydı yok");
+  }
+
+  if (starts.length > 1) {
+    anomalyReasons.push(`${starts.length} adet BAŞLADI kaydı`);
+  }
+  if (ends.length > 1) {
+    anomalyReasons.push(`${ends.length} adet BİTTİ kaydı`);
+  }
+
+  return {
+    islemId,
+    label,
+    startAt: firstStart ? new Date(firstStart.record_date).toISOString() : null,
+    endAt: matchedEnd ? new Date(matchedEnd.record_date).toISOString() : null,
+    durationSeconds,
+    startOperator: firstStart?.operator_name || null,
+    endOperator: matchedEnd?.operator_name || null,
+    status,
+    logCount: sorted.length,
+    hasAnomaly: anomalyReasons.length > 0,
+    anomalyReason: anomalyReasons.length > 0 ? anomalyReasons.join(" • ") : null,
+    logs: rawLogs,
+  };
+};
+
+/**
+ * @desc Parti x Alt Parti bazlı 4 aşamalı (Tambır, Çt1, Kurutma, Eritme) pivot süre raporu
+ * @route GET /api/mes/parti-report
+ */
+export const getPartiReport = async (req: Request, res: Response) => {
+  try {
+    const {
+      startDate,
+      endDate,
+      search,
+      status = "ALL",
+      operator_id,
+    } = req.query;
+
+    const whereClause: any = {};
+    if (search && String(search).trim() !== "") {
+      whereClause.parti_no = {
+        [Op.like]: `%${String(search).trim()}%`,
+      };
+    }
+
+    const allLogs = await MesPartiLog.findAll({
+      where: whereClause,
+      order: [["record_date", "ASC"]],
+      raw: true,
+    });
+
+    // (parti_no, alt_parti) bazında grupla
+    const rowMap = new Map<
+      string,
+      {
+        parti_no: string;
+        alt_parti: string;
+        logs: any[];
+      }
+    >();
+
+    // Her parti_no'nun en güncel aktivite zamanını tut (sıralama için)
+    const partyLatestMs = new Map<string, number>();
+
+    for (const log of allLogs) {
+      const pNo = String(log.parti_no).trim();
+      const altP = String(log.alt_parti).trim();
+      const key = `${pNo}::${altP}`;
+      if (!rowMap.has(key)) {
+        rowMap.set(key, { parti_no: pNo, alt_parti: altP, logs: [] });
+      }
+      rowMap.get(key)!.logs.push(log);
+
+      const tMs = new Date(log.record_date).getTime();
+      const prevMax = partyLatestMs.get(pNo) || 0;
+      if (tMs > prevMax) partyLatestMs.set(pNo, tMs);
+    }
+
+    const startBound =
+      startDate && String(startDate).trim()
+        ? new Date(`${String(startDate).trim()}T00:00:00+03:00`).getTime()
+        : null;
+    const endBound =
+      endDate && String(endDate).trim()
+        ? new Date(`${String(endDate).trim()}T23:59:59.999+03:00`).getTime()
+        : null;
+
+    const operatorFilter =
+      operator_id && String(operator_id).trim() !== "" && String(operator_id) !== "ALL"
+        ? String(operator_id).trim()
+        : null;
+
+    // Operatör listesi (filtre dropdown için)
+    const operatorMap = new Map<string, string>();
+    for (const log of allLogs) {
+      if (log.operator_id && log.operator_name) {
+        operatorMap.set(String(log.operator_id), String(log.operator_name));
+      }
+    }
+    const availableOperators = Array.from(operatorMap.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "tr"));
+
+    // Satırları oluştur
+    let rows = Array.from(rowMap.values()).map((entry) => {
+      const stages: Record<StageKey, StageCell> = {
+        tambir: buildStageCell(
+          "1",
+          "Tambır",
+          entry.logs.filter((l) => String(l.islem_id) === "1")
+        ),
+        ct1: buildStageCell(
+          "2",
+          "Çt1",
+          entry.logs.filter((l) => String(l.islem_id) === "2")
+        ),
+        kurutma: buildStageCell(
+          "3",
+          "Kurutma",
+          entry.logs.filter((l) => String(l.islem_id) === "3")
+        ),
+        eritme: buildStageCell(
+          "4",
+          "Eritme",
+          entry.logs.filter((l) => String(l.islem_id) === "4")
+        ),
+      };
+
+      const stageList = [stages.tambir, stages.ct1, stages.kurutma, stages.eritme];
+      const completedStages = stageList.filter((s) => s.status === "COMPLETED").length;
+      const inProgressStages = stageList.filter((s) => s.status === "IN_PROGRESS").length;
+      const hasAnomaly = stageList.some((s) => s.hasAnomaly);
+      const totalDurationSeconds = stageList.reduce(
+        (acc, s) => acc + (s.durationSeconds ?? 0),
+        0
+      );
+
+      const timestamps = entry.logs.map((l) => new Date(l.record_date).getTime());
+      const firstActivityMs = Math.min(...timestamps);
+      const lastActivityMs = Math.max(...timestamps);
+      const operators = Array.from(
+        new Set(entry.logs.map((l) => String(l.operator_id)))
+      );
+
+      return {
+        parti_no: entry.parti_no,
+        alt_parti: entry.alt_parti,
+        stages,
+        completedStages,
+        inProgressStages,
+        hasAnomaly,
+        totalDurationSeconds,
+        firstActivityAt: new Date(firstActivityMs).toISOString(),
+        lastActivityAt: new Date(lastActivityMs).toISOString(),
+        _firstMs: firstActivityMs,
+        _lastMs: lastActivityMs,
+        _partyLatestMs: partyLatestMs.get(entry.parti_no) || lastActivityMs,
+        _operators: operators,
+      };
+    });
+
+    // Tarih aralığı filtresi (satırın ilk/son aktivitesi seçili aralıkla kesişiyorsa dahil et)
+    if (startBound !== null || endBound !== null) {
+      rows = rows.filter((r) => {
+        if (startBound !== null && r._lastMs < startBound) return false;
+        if (endBound !== null && r._firstMs > endBound) return false;
+        return true;
+      });
+    }
+
+    // Operatör filtresi
+    if (operatorFilter) {
+      rows = rows.filter((r) => r._operators.includes(operatorFilter));
+    }
+
+    // Durum filtresi
+    const statusStr = String(status).toUpperCase();
+    if (statusStr === "COMPLETED") {
+      rows = rows.filter((r) => r.completedStages === 4);
+    } else if (statusStr === "IN_PROGRESS") {
+      rows = rows.filter((r) => r.inProgressStages > 0 || (r.completedStages > 0 && r.completedStages < 4));
+    } else if (statusStr === "ANOMALY") {
+      rows = rows.filter((r) => r.hasAnomaly);
+    }
+
+    // Sıralama: En güncel parti üstte (parti bazlı gruplu), parti içinde alt parti 1 -> 2 -> 3 -> 4
+    rows.sort((a, b) => {
+      if (a.parti_no !== b.parti_no) {
+        if (b._partyLatestMs !== a._partyLatestMs) {
+          return b._partyLatestMs - a._partyLatestMs;
+        }
+        const numA = parseInt(a.parti_no, 10);
+        const numB = parseInt(b.parti_no, 10);
+        if (!isNaN(numA) && !isNaN(numB) && numA !== numB) return numB - numA;
+        return b.parti_no.localeCompare(a.parti_no);
+      }
+      const altA = parseInt(a.alt_parti, 10);
+      const altB = parseInt(b.alt_parti, 10);
+      if (!isNaN(altA) && !isNaN(altB)) return altA - altB;
+      return a.alt_parti.localeCompare(b.alt_parti);
+    });
+
+    // Özet istatistikler
+    const distinctParties = new Set(rows.map((r) => r.parti_no)).size;
+    const fullyCompletedSubParties = rows.filter((r) => r.completedStages === 4).length;
+    const activeInProgressRows = rows.filter((r) => r.inProgressStages > 0).length;
+    const anomalyRows = rows.filter((r) => r.hasAnomaly).length;
+
+    const stageStats = STAGE_DEFINITIONS.map((def) => {
+      const cells = rows.map((r) => r.stages[def.key]);
+      const completedDurations = cells
+        .filter((c) => c.status === "COMPLETED" && c.durationSeconds !== null)
+        .map((c) => c.durationSeconds as number)
+        .sort((a, b) => a - b);
+
+      const inProgressCount = cells.filter((c) => c.status === "IN_PROGRESS").length;
+      const missingStartCount = cells.filter((c) => c.status === "MISSING_START").length;
+      const count = completedDurations.length;
+      const avgSeconds =
+        count > 0
+          ? Math.round(completedDurations.reduce((a, b) => a + b, 0) / count)
+          : 0;
+      const medianSeconds =
+        count > 0
+          ? count % 2 === 1
+            ? completedDurations[Math.floor(count / 2)]
+            : Math.round(
+                (completedDurations[count / 2 - 1] + completedDurations[count / 2]) / 2
+              )
+          : 0;
+
+      return {
+        key: def.key,
+        id: def.id,
+        label: def.label,
+        completedCount: count,
+        inProgressCount,
+        missingStartCount,
+        avgSeconds,
+        medianSeconds,
+      };
+    });
+
+    // İç yardımcı alanları temizle
+    const cleanRows = rows.map(({ _firstMs, _lastMs, _partyLatestMs, _operators, ...rest }) => rest);
+
+    return res.status(200).json({
+      summary: {
+        totalParties: distinctParties,
+        totalSubParties: cleanRows.length,
+        fullyCompletedSubParties,
+        activeInProgressRows,
+        anomalyRows,
+      },
+      stageStats,
+      availableOperators,
+      rows: cleanRows,
+    });
+  } catch (error) {
+    console.error("getPartiReport Error:", error);
+    return res.status(500).json({
+      message: "Parti raporu oluşturulurken sunucu hatası oluştu.",
+      error: error instanceof Error ? error.message : "Bilinmeyen hata",
+    });
+  }
+};
