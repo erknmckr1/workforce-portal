@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { getEffectiveUserAccess } from "../services/rbacService";
 
 const JWT_SECRET = process.env.SECRET_KEY || "super_secret_jwt_key_degistir";
 
@@ -30,11 +31,65 @@ export const requireAuth = (req: Request, res: Response, next: NextFunction): an
 
 
 export const requireRoles = (allowedRoles: number[]) => {
-    return (req: Request, res: Response, next: NextFunction): any => {
-        // req.user requireAuth sayesinde zaten var olmalı
-        if (!req.user || !allowedRoles.includes(req.user.role_id)) {
-             return res.status(403).json({ message: "Backend Reddi: Bu API işlemine erişmek için yetki seviyeniz yetersiz." });
+    return async (req: Request, res: Response, next: NextFunction): Promise<any> => {
+        if (!req.user?.id_dec) {
+            return res.status(401).json({ message: "Erişim reddedildi. Geçerli bir oturumunuz yok." });
         }
-        next();
-    }
+        try {
+            const access = await getEffectiveUserAccess(String(req.user.id_dec));
+            if (!access) {
+                return res.status(401).json({ message: "Kullanıcı bulunamadı veya oturum geçersiz." });
+            }
+            req.user.role_id = access.roleId;
+            if (access.isAdmin || allowedRoles.includes(access.roleId)) {
+                return next();
+            }
+            return res.status(403).json({ message: "Backend Reddi: Bu API işlemine erişmek için yetki seviyeniz yetersiz." });
+        } catch (err) {
+            console.error("requireRoles Hatası:", err);
+            return res.status(500).json({ message: "Yetki doğrulaması sırasında hata oluştu." });
+        }
+    };
+};
+
+/**
+ * Dinamik yetki kodu (permission code) kontrolü.
+ * Kullanıcının güncel rol ve yetkilerini DB'den (kısa önbellekli) doğrular.
+ * Birden fazla kod verilirse herhangi birine sahip olması yeterlidir (OR mantığı).
+ */
+export const requirePermission = (required: string | string[]) => {
+    const requiredList = Array.isArray(required) ? required : [required];
+
+    return async (req: Request, res: Response, next: NextFunction): Promise<any> => {
+        if (!req.user?.id_dec) {
+            return res.status(401).json({ message: "Erişim reddedildi. Geçerli bir oturumunuz yok." });
+        }
+
+        try {
+            const access = await getEffectiveUserAccess(String(req.user.id_dec));
+            if (!access) {
+                return res.status(401).json({ message: "Kullanıcı bulunamadı veya oturum geçersiz." });
+            }
+
+            // Token içindeki eski role_id yerine güncel DB rolünü yansıt
+            req.user.role_id = access.roleId;
+            req.user.permissions = access.permissions;
+
+            if (access.isAdmin) {
+                return next();
+            }
+
+            const hasAny = requiredList.some((code) => access.permissions.includes(code));
+            if (!hasAny) {
+                return res.status(403).json({
+                    message: "Bu işlem için gerekli yetkiye (Yetki Matrisi) sahip değilsiniz.",
+                });
+            }
+
+            return next();
+        } catch (err) {
+            console.error("requirePermission Hatası:", err);
+            return res.status(500).json({ message: "Yetki doğrulaması sırasında hata oluştu." });
+        }
+    };
 };

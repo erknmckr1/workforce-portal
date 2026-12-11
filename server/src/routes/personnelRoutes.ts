@@ -20,7 +20,7 @@ import {
     getSystemAuditLogs,
     getPersonnelById
 } from "../controllers/personnelController";
-import { requireAuth } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 import { requireKioskOrAuth } from "../middlewares/kioskMiddleware";
 
 const router = Router();
@@ -29,37 +29,37 @@ const upload = multer({ storage: multer.memoryStorage() });
 // Yardımcı verileri (roles, sections vs) getir (Kiosk veya Giriş Yapmış Kullanıcı)
 router.get("/lookups", requireKioskOrAuth, getPersonnelLookups);
 
-// Denetim (audit) loglarını listele (Sadece Giriş Yapmış Yetkili)
-router.get("/approval-audit-logs", requireAuth, getApprovalAuditLogs);
-router.get("/audit-logs", requireAuth, getSystemAuditLogs);
+// Denetim (audit) loglarını listele (Yetki matrisi korumalı)
+router.get("/approval-audit-logs", requireAuth, requirePermission("settings.approvals"), getApprovalAuditLogs);
+router.get("/audit-logs", requireAuth, requirePermission(["settings.general", "settings.roles", "personnel.manage"]), getSystemAuditLogs);
 
 // Tüm personelleri listele (Kiosk veya Giriş Yapmış Kullanıcı)
 router.get("/", requireKioskOrAuth, getAllPersonnel);
 
-// Yeni personel kaydet (Sadece Giriş Yapmış Yetkili)
-router.post("/", requireAuth, createPersonnel);
+// Yeni personel kaydet (Personel Yönetimi yetkisi)
+router.post("/", requireAuth, requirePermission("personnel.manage"), createPersonnel);
 
-// Excel'den İzin Bakiyesi Senkronizasyonu (Sadece Giriş Yapmış Yetkili)
-router.post("/sync-leaves", requireAuth, upload.single("file"), syncLeaveBalances);
-router.post("/sync-leaves-local", requireAuth, syncLeaveBalancesLocal);
+// Excel'den İzin Bakiyesi Senkronizasyonu (Personel Yönetimi yetkisi)
+router.post("/sync-leaves", requireAuth, requirePermission("personnel.manage"), upload.single("file"), syncLeaveBalances);
+router.post("/sync-leaves-local", requireAuth, requirePermission("personnel.manage"), syncLeaveBalancesLocal);
 
-// Hiyerarşi (Approvals) işlemleri (Sadece Giriş Yapmış Yetkili)
-router.post("/sync-approvals", requireAuth, syncAllApprovals);
-router.put("/section-manager/:id", requireAuth, updateSectionManager);
-router.put("/department-supervisor/:id", requireAuth, updateDepartmentSupervisor);
-router.put("/department-ustabasi/:id", requireAuth, updateDepartmentUstabasi);
+// Hiyerarşi (Approvals) işlemleri (Onay Hiyerarşisi yetkisi)
+router.post("/sync-approvals", requireAuth, requirePermission("settings.approvals"), syncAllApprovals);
+router.put("/section-manager/:id", requireAuth, requirePermission("settings.approvals"), updateSectionManager);
+router.put("/department-supervisor/:id", requireAuth, requirePermission("settings.approvals"), updateDepartmentSupervisor);
+router.put("/department-ustabasi/:id", requireAuth, requirePermission("settings.approvals"), updateDepartmentUstabasi);
 
-// Bölüm & Birim Ekleme / Güncelleme (Sadece Giriş Yapmış Yetkili)
-router.post("/sections", requireAuth, createSection);
-router.put("/sections/:id", requireAuth, updateSection);
-router.post("/departments", requireAuth, createDepartment);
-router.put("/departments/:id", requireAuth, updateDepartment);
+// Bölüm & Birim Ekleme / Güncelleme (Personel Yönetimi yetkisi)
+router.post("/sections", requireAuth, requirePermission("personnel.manage"), createSection);
+router.put("/sections/:id", requireAuth, requirePermission("personnel.manage"), updateSection);
+router.post("/departments", requireAuth, requirePermission("personnel.manage"), createDepartment);
+router.put("/departments/:id", requireAuth, requirePermission("personnel.manage"), updateDepartment);
 
-// Personel bilgilerini güncelle (Sadece Giriş Yapmış Yetkili)
-router.put("/:id_dec", requireAuth, updatePersonnel);
+// Personel bilgilerini güncelle (Personel Yönetimi yetkisi)
+router.put("/:id_dec", requireAuth, requirePermission("personnel.manage"), updatePersonnel);
 
-// Personel sil (Soft Delete) (Sadece Giriş Yapmış Yetkili)
-router.delete("/:id_dec", requireAuth, deletePersonnel);
+// Personel sil (Soft Delete) (Personel Yönetimi yetkisi)
+router.delete("/:id_dec", requireAuth, requirePermission("personnel.manage"), deletePersonnel);
 
 // Tekil personel getir (Kiosk / Barkod okutma veya Giriş Yapmış Kullanıcı)
 router.get("/by-id/:id", requireKioskOrAuth, getPersonnelById);

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { Operator, Role, Permission, Department } from "../models";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { getEffectiveUserAccess } from "../services/rbacService";
 
 const JWT_SECRET = process.env.SECRET_KEY || "super_secret_jwt_key_degistir";
 
@@ -50,8 +51,10 @@ export const standardLogin = async (req: Request, res: Response): Promise<any> =
             { expiresIn: TOKEN_EXPIRATION }
         );
 
-        // Kullanıcının yetkilerini frontend'in anlayacağı basit string formatına (Örn: "leave.view") dönüştür
-        const permissionsList = user.Role?.Permissions?.map((p: any) => p.code) || [];
+        // Kullanıcının güncel ve efektif yetkilerini RBAC servisinden al
+        const access = await getEffectiveUserAccess(String(user.id_dec));
+        const permissionsList =
+            access?.permissions || user.Role?.Permissions?.map((p: any) => p.code) || [];
 
         // Token'ı tarayıcıya güvenli (XSS ataklarından korunan) HttpOnly cookie olarak ver
         res.cookie("auth_token", token, {
@@ -67,6 +70,7 @@ export const standardLogin = async (req: Request, res: Response): Promise<any> =
                 id_dec: user.id_dec,
                 name: user.name,
                 surname: user.surname,
+                role_id: Number(user.role_id),
                 role: user.Role?.name,
                 permissions: permissionsList,
                 leave_balance: user.leave_balance,
@@ -111,7 +115,9 @@ export const checkAuth = async (req: Request, res: Response): Promise<any> => {
             return res.status(401).json({ authenticated: false, message: "Geçersiz kullanıcı oturumu." });
         }
 
-        const permissionsList = user.Role?.Permissions?.map((p: any) => p.code) || [];
+        const access = await getEffectiveUserAccess(String(user.id_dec));
+        const permissionsList =
+            access?.permissions || user.Role?.Permissions?.map((p: any) => p.code) || [];
 
         return res.status(200).json({
             authenticated: true,
@@ -119,6 +125,7 @@ export const checkAuth = async (req: Request, res: Response): Promise<any> => {
                 id_dec: user.id_dec,
                 name: user.name,
                 surname: user.surname,
+                role_id: Number(user.role_id),
                 role: user.Role?.name,
                 permissions: permissionsList,
                 leave_balance: user.leave_balance,

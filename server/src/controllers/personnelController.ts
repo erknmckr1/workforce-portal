@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { Operator, Role, Section, Department, JobTitle, SystemAuditLog } from "../models";
+import { clearRbacCache } from "../services/rbacService";
 import {
     logApprovalHierarchyChange,
     fetchApproverName,
@@ -317,6 +318,7 @@ export const updatePersonnel = async (req: Request, res: Response): Promise<Resp
         const oldSnapshot = { ...operator.get() };
 
         await operator.update(updateData);
+        clearRbacCache(String(id_dec));
 
         // Eğer onaycılar doğrudan değiştirildiyse onay hiyerarşisi loguna kaydet
         if (isAuth1Changed || isAuth2Changed) {

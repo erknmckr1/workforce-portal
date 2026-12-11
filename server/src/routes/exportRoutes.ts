@@ -5,12 +5,12 @@ import {
   logAndAuthorizeExport,
   downloadExcelFile,
 } from "../controllers/ExportController";
-import { requireAuth } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
-// Dışa veri aktarımı sadece oturum açmış yetkili kullanıcılar içindir
-router.use(requireAuth);
+// Dışa veri aktarımı sadece yetki matrisinde izinli kullanıcılar içindir
+router.use(requireAuth, requirePermission("reports.export_data"));
 
 router.get("/data", getExportData);
 router.get("/areas", getAvailableAreas);

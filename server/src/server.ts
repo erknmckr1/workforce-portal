@@ -26,9 +26,11 @@ import visitorContactRoutes from "./routes/visitorContactRoutes";
 import surveyRoutes from "./routes/surveyRoutes";
 import qualityReportRoutes from "./routes/qualityReportRoutes";
 import milyemRuleRoutes from "./routes/milyemRuleRoutes";
+import roleRoutes from "./routes/roleRoutes";
 import { seedInitialSurveysIfEmpty } from "./controllers/surveyController";
 import { seedInitialMilyemRulesIfEmpty } from "./controllers/milyemRuleController";
 import { ensureApplicationSchema } from "./services/schemaMigrationService";
+import { ensureRbacSeeded } from "./services/rbacService";
 import path from "path";
 import fs from "fs";
 
@@ -75,6 +77,7 @@ app.use("/api/export", exportRoutes);
 app.use("/api/surveys", surveyRoutes);
 app.use("/api/quality-report", qualityReportRoutes);
 app.use("/api/milyem-rules", milyemRuleRoutes);
+app.use("/api/roles", roleRoutes);
 
 // Fotoğrafları frontend için /photos adresi ile dışarı aç
 const photoPath =
@@ -164,6 +167,15 @@ const startServer = async () => {
         await (roleItem as any).update(r);
       }
     }
+
+    // Dinamik RBAC yetki kataloğu ve rol varsayılanlarını senkronize et (sync ve baseRoles sonrası)
+    try {
+      await ensureRbacSeeded();
+      console.log("Schema verified: RBAC permissions and role matrix ready.");
+    } catch (err) {
+      console.error("RBAC seed error:", err);
+    }
+
     startLeaveBalanceSyncScheduler();
 
     const startListening = (portToTry: number) => {

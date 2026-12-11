@@ -3,7 +3,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import * as documentController from "../controllers/documentController";
-import { requireAuth, requireRoles } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
@@ -60,11 +60,11 @@ const handleMulterUpload = (req: any, res: any, next: any) => {
 // Giriş yapan tüm personeller dökümanları listeleyebilir/görüntüleyebilir
 router.get("/", requireAuth, documentController.getDocuments);
 
-// Döküman yükleme ve silme sadece Admin (7) ve İK (4) yetkisine sahip kullanıcılar içindir
+// Döküman yükleme ve silme sadece yetki matrisinde izinli kullanıcılar içindir
 router.post(
   "/",
   requireAuth,
-  requireRoles([7, 4, 8]),
+  requirePermission("settings.documents"),
   handleMulterUpload,
   documentController.uploadDocument
 );
@@ -72,7 +72,7 @@ router.post(
 router.delete(
   "/:id",
   requireAuth,
-  requireRoles([7, 4, 8]),
+  requirePermission("settings.documents"),
   documentController.deleteDocument
 );
 

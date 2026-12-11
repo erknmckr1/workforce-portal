@@ -1,11 +1,16 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
+import { hasPermission } from "@/lib/permissions";
 
 interface ProtectedRouteProps {
-  allowedRoles: string[];
+  requiredPermission?: string | string[];
+  allowedRoles?: string[];
 }
 
-export default function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
+export default function ProtectedRoute({
+  requiredPermission,
+  allowedRoles,
+}: ProtectedRouteProps) {
   const { user, isAuthenticated } = useAuthStore();
   const location = useLocation();
 
@@ -13,12 +18,15 @@ export default function ProtectedRoute({ allowedRoles }: ProtectedRouteProps) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  const isITDept = user.department && (
-    user.department.toLowerCase().replace(/ı/g, 'i').replace(/ş/g, 's').replace(/\s+/g, '').includes("bilgiislem") ||
-    user.department.toLowerCase().replace(/ı/g, 'i').replace(/ş/g, 's').replace(/\s+/g, '').includes("bilgislem")
-  );
+  let isAllowed = false;
 
-  const isAllowed = allowedRoles.includes(user.role) || (allowedRoles.includes("Bilgi İşlem") && isITDept);
+  if (requiredPermission !== undefined) {
+    isAllowed = hasPermission(user, requiredPermission);
+  } else if (allowedRoles && allowedRoles.length > 0) {
+    isAllowed = allowedRoles.includes(user.role);
+  } else {
+    isAllowed = true;
+  }
 
   if (!isAllowed) {
     return (

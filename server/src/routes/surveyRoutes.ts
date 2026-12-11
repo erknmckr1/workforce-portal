@@ -7,7 +7,7 @@ import {
   toggleSurveyStatus,
   deleteSurvey,
 } from "../controllers/surveyController";
-import { requireAuth, requireRoles } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
@@ -15,18 +15,18 @@ const router = Router();
 router.get("/active", getActiveSurveys);
 
 // Ayarlar Paneli: Tüm anketler
-router.get("/", requireAuth, requireRoles([7, 4, 2, 3, 8]), getAllSurveys);
+router.get("/", requireAuth, requirePermission("settings.surveys"), getAllSurveys);
 
 // Yeni anket ekleme
-router.post("/", requireAuth, requireRoles([7, 4, 2, 3, 8]), createSurvey);
+router.post("/", requireAuth, requirePermission("settings.surveys"), createSurvey);
 
 // Anket güncelleme
-router.put("/:id", requireAuth, requireRoles([7, 4, 2, 3, 8]), updateSurvey);
+router.put("/:id", requireAuth, requirePermission("settings.surveys"), updateSurvey);
 
 // Durum değiştirme (Aktif / Pasif)
-router.patch("/:id/toggle", requireAuth, requireRoles([7, 4, 2, 3, 8]), toggleSurveyStatus);
+router.patch("/:id/toggle", requireAuth, requirePermission("settings.surveys"), toggleSurveyStatus);
 
 // Anket silme
-router.delete("/:id", requireAuth, requireRoles([7, 4, 2, 3, 8]), deleteSurvey);
+router.delete("/:id", requireAuth, requirePermission("settings.surveys"), deleteSurvey);
 
 export default router;

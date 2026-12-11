@@ -21,6 +21,8 @@ import LeaveKPIsPage from "./pages/LeaveKPIsPage";
 import ProtectedRoute from "./components/layout/ProtectedRoute";
 import SettingsIndex from "./pages/settings/SettingsIndex";
 import Approvals from "./pages/settings/Approvals";
+import RolesMatrix from "./pages/settings/RolesMatrix";
+import { REPORT_PERMISSIONS } from "./lib/permissions";
 import Leaves from "./pages/Leaves";
 import LeaveApprovals from "./pages/LeaveApprovals";
 import AllLeaves from "./pages/AllLeaves";
@@ -178,7 +180,7 @@ function App() {
             <Route
               element={
                 <AuthLayoutWrapper>
-                  <ProtectedRoute allowedRoles={["Admin", "Güvenlik", "Yönetici", "Müdür", "Kalite Mühendisi"]} />
+                  <ProtectedRoute requiredPermission="security.visitors" />
                 </AuthLayoutWrapper>
               }
             >
@@ -192,7 +194,7 @@ function App() {
             <Route
               element={
                 <AuthLayoutWrapper>
-                  <ProtectedRoute allowedRoles={["Admin", "İK", "Müdür", "Yönetici", "Revir"]} />
+                  <ProtectedRoute requiredPermission="reports.leave_kpis" />
                 </AuthLayoutWrapper>
               }
             >
@@ -205,7 +207,7 @@ function App() {
             <Route
               element={
                 <AuthLayoutWrapper>
-                  <ProtectedRoute allowedRoles={["Admin", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"]} />
+                  <ProtectedRoute requiredPermission="reports.quality_control" />
                 </AuthLayoutWrapper>
               }
             >
@@ -220,7 +222,7 @@ function App() {
             <Route
               element={
                 <AuthLayoutWrapper>
-                  <ProtectedRoute allowedRoles={["Admin", "Bilgi İşlem", "Müdür", "Kalite Mühendisi", "Mühendis"]} />
+                  <ProtectedRoute requiredPermission="reports.milyem" />
                 </AuthLayoutWrapper>
               }
             >
@@ -239,93 +241,107 @@ function App() {
               }
             >
               {/* Panel (Eski Dashboard) */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Müdür", "Yönetici", "Personel", "İK", "Revir", "Güvenlik", "Ustabasi", "Mühendis", "Kalite Mühendisi"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="portal.dashboard" />}>
                 <Route path="panel" element={<Dashboard />} />
               </Route>
 
-              {/* İzinlerim (Herkes Görebilir) */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Müdür", "Yönetici", "Personel", "İK", "Revir", "Güvenlik", "Ustabasi", "Mühendis", "Kalite Mühendisi"]} />}>
+              {/* İzinlerim */}
+              <Route element={<ProtectedRoute requiredPermission="leave.own" />}>
                 <Route path="leaves" element={<Leaves />} />
               </Route>
 
               {/* Onay Bekleyenler */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Müdür", "Yönetici", "İK", "Ustabasi"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="leave.approve" />}>
                 <Route path="leave-approvals" element={<LeaveApprovals />} />
               </Route>
 
-              {/* Tüm İzinler (Sadece İK ve Admin görebilir) */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK"]} />}>
+              {/* Tüm İzinler */}
+              <Route element={<ProtectedRoute requiredPermission="leave.view_all" />}>
                 <Route path="all-leaves" element={<AllLeaves />} />
               </Route>
 
               {/* Personel Yönetimi */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="personnel.manage" />}>
                 <Route path="management" element={<PersonnelManagement />} />
               </Route>
 
               {/* Güvenlik Paneli */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Güvenlik", "Yönetici", "Müdür"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="security.exits" />}>
                 <Route path="security" element={<SecurityScreen />} />
               </Route>
 
               {/* Revir İşlemleri */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Revir"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="infirmary.manage" />}>
                 <Route path="infirmary" element={<Infirmary />} />
               </Route>
 
               {/* Raporlar */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Bilgi İşlem", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"]} />}>
+              <Route element={<ProtectedRoute requiredPermission={REPORT_PERMISSIONS} />}>
                 <Route path="reports" element={<Reports />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="reports.personnel_movement" />}>
                 <Route path="reports/personnel-movement" element={<PersonnelMovementReport />} />
-
               </Route>
               
-              {/* Sistem Ayarları Düz Routing - Sadece Admin */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin"]} />}>
+              {/* Sistem Ayarları */}
+              <Route element={<ProtectedRoute requiredPermission="settings.general" />}>
                 <Route path="settings" element={<Navigate to="/settings/general" replace />} />
                 <Route path="settings/general" element={<SettingsIndex />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="settings.roles" />}>
+                <Route path="settings/roles" element={<RolesMatrix />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="settings.approvals" />}>
                 <Route path="settings/approvals" element={<Approvals />} />
               </Route>
               
               {/* Ayarlar ve Yönetim Ekranları */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK", "Güvenlik", "Yönetici", "Müdür"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="settings.food_menu" />}>
                 <Route path="settings/food-menu" element={<FoodMenuManager />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="settings.phone_directory" />}>
                 <Route path="settings/phone-directory" element={<PhoneDirectoryManager />} />
               </Route>
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK", "Güvenlik", "Yönetici", "Müdür", "Kalite Mühendisi"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="settings.documents" />}>
                 <Route path="settings/documents" element={<DocumentManager />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="settings.visitor_contacts" />}>
                 <Route path="settings/visitor-contacts" element={<VisitorContactsSettings />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="settings.surveys" />}>
                 <Route path="settings/surveys" element={<SurveyManager />} />
               </Route>
-              {/* Takvim Yönetimi - Sadece Admin & İK */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK"]} />}>
+              {/* Takvim Yönetimi */}
+              <Route element={<ProtectedRoute requiredPermission="settings.calendar" />}>
                 <Route path="calendar-manager" element={<CompanyCalendarManager />} />
               </Route>
 
-              {/* Senelik Plan - Tüm personel görebilir */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK", "Müdür", "Yönetici", "Personel", "Revir", "Güvenlik", "Ustabasi", "Mühendis", "Kalite Mühendisi"]} />}>
+              {/* Araçlar & IT */}
+              <Route element={<ProtectedRoute requiredPermission="tools.yearly_plan" />}>
                 <Route path="yearly-plan" element={<YearlyCalendarPage />} />
               </Route>
-              
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "İK", "Müdür", "Yönetici", "Personel", "Revir", "Güvenlik", "Ustabasi", "Bilgi İşlem", "Mühendis", "Kalite Mühendisi"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="tools.food_menu" />}>
                 <Route path="food-menu" element={<FoodMenuPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="tools.phone_directory" />}>
                 <Route path="phone-directory" element={<PhoneDirectoryPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermission="it.requests" />}>
                 <Route path="it-requests" element={<ITRequests />} />
               </Route>
 
               {/* Üretim Ekranları Gezgini */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Yönetici", "Mühendis", "Ustabasi", "Personel"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="mes.screens" />}>
                 <Route path="mes-screens" element={<MesScreensNavigator />} />
-
               </Route>
 
               {/* Veri Dışa Aktarma Merkezi */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Müdür", "Yönetici", "Mühendis"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="reports.export_data" />}>
                 <Route path="export-data" element={<DataExport />} />
               </Route>
 
               {/* IT Destek Yönetim Paneli */}
-              <Route element={<ProtectedRoute allowedRoles={["Admin", "Bilgi İşlem"]} />}>
+              <Route element={<ProtectedRoute requiredPermission="it.manage" />}>
                 <Route path="settings/it-support" element={<ITSupportDashboard />} />
               </Route>
 

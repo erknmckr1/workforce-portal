@@ -1,6 +1,6 @@
 import { Router } from "express";
 import * as foodMenuController from "../controllers/foodMenuController";
-import { requireAuth } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
@@ -8,8 +8,8 @@ const router = Router();
 router.get("/monthly", foodMenuController.getMonthlyMenu);
 router.get("/today", foodMenuController.getTodayMenu);
 
-// Korumalı Rotalar (Admin/İK İçin)
-router.post("/update", requireAuth, foodMenuController.updateDailyMenu);
-router.post("/bulk-update", requireAuth, foodMenuController.bulkUpdateMenu);
+// Korumalı Rotalar (Yemek Yönetimi Yetkisi)
+router.post("/update", requireAuth, requirePermission("settings.food_menu"), foodMenuController.updateDailyMenu);
+router.post("/bulk-update", requireAuth, requirePermission("settings.food_menu"), foodMenuController.bulkUpdateMenu);
 
 export default router;

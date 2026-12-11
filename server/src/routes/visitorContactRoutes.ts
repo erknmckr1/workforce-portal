@@ -8,7 +8,7 @@ import {
   deleteContact,
   getSuggestions,
 } from "../controllers/visitorContactController";
-import { requireAuth } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 import { visitorContactsLimiter } from "../middlewares/rateLimitMiddleware";
 
 const router = Router();
@@ -18,21 +18,21 @@ const router = Router();
 router.get("/active", visitorContactsLimiter, getActiveContacts);
 
 // Ayarlar ekranında personel & departman önerileri
-router.get("/suggestions", requireAuth, getSuggestions);
+router.get("/suggestions", requireAuth, requirePermission("settings.visitor_contacts"), getSuggestions);
 
 // Tüm tanımlı kişiler (Ayarlar ekranı)
-router.get("/", requireAuth, getAllContacts);
+router.get("/", requireAuth, requirePermission("settings.visitor_contacts"), getAllContacts);
 
 // Yeni kişi ekleme
-router.post("/", requireAuth, createContact);
+router.post("/", requireAuth, requirePermission("settings.visitor_contacts"), createContact);
 
 // Kişi güncelleme
-router.put("/:id", requireAuth, updateContact);
+router.put("/:id", requireAuth, requirePermission("settings.visitor_contacts"), updateContact);
 
 // Tek tıkla departman varsayılanı yapma
-router.patch("/:id/set-default", requireAuth, setDefaultContact);
+router.patch("/:id/set-default", requireAuth, requirePermission("settings.visitor_contacts"), setDefaultContact);
 
 // Kişi silme
-router.delete("/:id", requireAuth, deleteContact);
+router.delete("/:id", requireAuth, requirePermission("settings.visitor_contacts"), deleteContact);
 
 export default router;

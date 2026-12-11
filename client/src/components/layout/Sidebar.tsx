@@ -20,74 +20,56 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
+import { hasPermission, isAdminUser, REPORT_PERMISSIONS } from "@/lib/permissions";
 import apiClient from "@/lib/api";
 import { toast } from "sonner";
 import { useModuleStore } from "@/store/moduleStore";
 
-const menuItems = [
+interface SidebarChildItem {
+  title: string;
+  path: string;
+  icon?: typeof CalendarRange;
+  permission?: string | string[];
+}
+
+interface SidebarMenuItem {
+  title: string;
+  icon: typeof LayoutDashboard;
+  path?: string;
+  permission?: string | string[];
+  children?: SidebarChildItem[];
+}
+
+const menuItems: SidebarMenuItem[] = [
   {
     title: "Panel",
     icon: LayoutDashboard,
     path: "/panel",
-    roles: [
-      "Admin",
-      "Müdür",
-      "Yönetici",
-      "Personel",
-      "İK",
-      "Revir",
-      "Güvenlik",
-      "Ustabasi",
-      "Mühendis",
-    "Kalite Mühendisi",
-    ],
+    permission: "portal.dashboard",
   },
   {
     title: "İzin İşlemleri",
     icon: CalendarDays,
-    roles: [
-      "Admin",
-      "Müdür",
-      "Yönetici",
-      "Personel",
-      "İK",
-      "Revir",
-      "Güvenlik",
-      "Ustabasi",
-      "Mühendis",
-    "Kalite Mühendisi",
-    ],
     children: [
       {
         title: "İzinlerim",
         path: "/leaves",
-        roles: [
-          "Admin",
-          "Müdür",
-          "Yönetici",
-          "Personel",
-          "İK",
-          "Revir",
-          "Güvenlik",
-          "Ustabasi",
-          "Mühendis",
-        "Kalite Mühendisi",
-        ],
+        permission: "leave.own",
       },
       {
         title: "Onay Bekleyenler",
         path: "/leave-approvals",
-        roles: ["Admin", "Müdür", "Yönetici", "İK", "Ustabasi"],
+        permission: "leave.approve",
       },
       {
         title: "Tüm İzinler",
         path: "/all-leaves",
-        roles: ["Admin", "İK", "Yönetici", "Müdür"],
+        permission: "leave.view_all",
       },
       {
         title: "Revir İşlemleri",
         path: "/infirmary",
-        roles: ["Admin", "Revir"],
+        permission: "infirmary.manage",
       },
     ],
   },
@@ -95,22 +77,21 @@ const menuItems = [
     title: "Personel Yönetimi",
     icon: Users,
     path: "/management",
-    roles: ["Admin", "İK", "Yönetici", "Müdür"],
+    permission: "personnel.manage",
   },
   {
     title: "Güvenlik Paneli",
     icon: ShieldCheck,
-    roles: ["Admin", "Güvenlik", "Yönetici", "Müdür"],
     children: [
       {
         title: "Personel Çıkışları",
         path: "/security",
-        roles: ["Admin", "Güvenlik", "Yönetici", "Müdür"],
+        permission: "security.exits",
       },
       {
         title: "Ziyaretçi Takibi",
         path: "/visitors",
-        roles: ["Admin", "Güvenlik", "Yönetici", "Müdür"],
+        permission: "security.visitors",
       },
     ],
   },
@@ -118,177 +99,112 @@ const menuItems = [
     title: "Üretim Ekranları",
     icon: MonitorSmartphone,
     path: "/mes-screens",
-    roles: ["Admin", "Yönetici", "Mühendis"],
+    permission: "mes.screens",
   },
   {
     title: "IT Desteği",
     icon: LifeBuoy,
-    roles: [
-      "Admin",
-      "Müdür",
-      "Yönetici",
-      "Personel",
-      "İK",
-      "Revir",
-      "Güvenlik",
-      "Ustabasi",
-      "Bilgi İşlem",
-      "Mühendis",
-    "Kalite Mühendisi",
-    ],
     children: [
       {
         title: "Destek Taleplerim",
         path: "/it-requests",
-        roles: [
-          "Admin",
-          "Müdür",
-          "Yönetici",
-          "Personel",
-          "İK",
-          "Revir",
-          "Güvenlik",
-          "Ustabasi",
-          "Bilgi İşlem",
-          "Mühendis",
-        "Kalite Mühendisi",
-        ],
+        permission: "it.requests",
       },
       {
         title: "Talep Yönetimi",
         path: "/settings/it-support",
-        roles: ["Admin", "Bilgi İşlem"],
+        permission: "it.manage",
       },
     ],
   },
   {
     title: "Araçlar",
     icon: Wrench,
-    roles: [
-      "Admin",
-      "İK",
-      "Müdür",
-      "Yönetici",
-      "Revir",
-      "Güvenlik",
-      "Ustabasi",
-      "Mühendis",
-    "Kalite Mühendisi",
-    ],
     children: [
       {
         title: "Senelik Plan",
         path: "/yearly-plan",
         icon: CalendarRange,
-        roles: [
-          "Admin",
-          "İK",
-          "Müdür",
-          "Yönetici",
-          "Personel",
-          "Revir",
-          "Güvenlik",
-          "Ustabasi",
-          "Mühendis",
-        "Kalite Mühendisi",
-        ],
+        permission: "tools.yearly_plan",
       },
       {
         title: "Yemek Menüsü",
         path: "/food-menu",
         icon: FileText,
-        roles: [
-          "Admin",
-          "İK",
-          "Müdür",
-          "Yönetici",
-          "Personel",
-          "Revir",
-          "Güvenlik",
-          "Ustabasi",
-          "Mühendis",
-        "Kalite Mühendisi",
-        ],
+        permission: "tools.food_menu",
       },
       {
         title: "Telefon Rehberi",
         path: "/phone-directory",
         icon: Phone,
-        roles: [
-          "Admin",
-          "İK",
-          "Müdür",
-          "Yönetici",
-          "Personel",
-          "Revir",
-          "Güvenlik",
-          "Ustabasi",
-          "Mühendis",
-        "Kalite Mühendisi",
-        ],
+        permission: "tools.phone_directory",
       },
       {
         title: "Raporlar",
         path: "/reports",
-        roles: ["Admin", "Bilgi İşlem", "İK", "Müdür", "Yönetici", "Mühendis", "Kalite Mühendisi"],
+        permission: REPORT_PERMISSIONS,
       },
       {
         title: "Veri Dışa Aktarma",
         path: "/export-data",
         icon: FileSpreadsheet,
-        roles: ["Admin", "Müdür", "Yönetici", "Mühendis"],
+        permission: "reports.export_data",
       },
     ],
   },
   {
     title: "Ayarlar",
     icon: Settings,
-    roles: ["Admin", "İK", "Yönetici", "Müdür", "Kalite Mühendisi"],
     children: [
       {
         title: "Genel Ayarlar",
         path: "/settings/general",
-        roles: ["Admin"],
+        permission: "settings.general",
+      },
+      {
+        title: "Rol & Yetki Matrisi",
+        path: "/settings/roles",
+        permission: "settings.roles",
       },
       {
         title: "Onay Hiyerarşisi",
         path: "/settings/approvals",
-        roles: ["Admin"],
+        permission: "settings.approvals",
       },
       {
         title: "Takvim Yönetimi",
         path: "/calendar-manager",
-        roles: ["Admin", "İK", "Yönetici", "Müdür"],
+        permission: "settings.calendar",
       },
       {
         title: "Şifre Talepleri",
         path: "/password-resets",
-        roles: ["Admin"],
+        permission: "settings.password_resets",
       },
       {
         title: "Yemek Yönetimi",
         path: "/settings/food-menu",
-        roles: ["Admin"],
+        permission: "settings.food_menu",
       },
       {
         title: "Rehber Yönetimi",
         path: "/settings/phone-directory",
-        roles: ["Admin", "İK", "Yönetici", "Müdür"],
+        permission: "settings.phone_directory",
       },
       {
         title: "Döküman Yönetimi",
         path: "/settings/documents",
-        roles: ["Admin", "İK", "Yönetici", "Müdür", "Kalite Mühendisi"],
+        permission: "settings.documents",
       },
       {
         title: "Ziyaretçi Görüşme Ayarları",
         path: "/settings/visitor-contacts",
-        roles: ["Admin", "Güvenlik", "İK", "Yönetici", "Müdür", "Kalite Mühendisi"],
+        permission: "settings.visitor_contacts",
       },
       {
         title: "Anket Yönetimi",
         path: "/settings/surveys",
-        roles: ["Admin", "İK", "Yönetici", "Müdür", "Kalite Mühendisi"],
+        permission: "settings.surveys",
       },
     ],
   },
@@ -424,19 +340,21 @@ export default function Sidebar({
         {/* Menü Öğeleri */}
         <nav className={cn("flex-1 overflow-y-auto py-6 space-y-2 custom-scrollbar", collapsed ? "px-2" : "px-4")}>
           {(() => {
-            const isITDept = user?.department && (
-              user.department.toLowerCase().replace(/ı/g, 'i').replace(/ş/g, 's').replace(/\s+/g, '').includes("bilgiislem") ||
-              user.department.toLowerCase().replace(/ı/g, 'i').replace(/ş/g, 's').replace(/\s+/g, '').includes("bilgislem")
-            );
-            const isUserAllowed = (itemRoles: string[]) => {
-              if (itemRoles.includes(user?.role || "")) return true;
-              if (itemRoles.includes("Bilgi İşlem") && isITDept) return true;
-              return false;
-            };
-            return menuItems
-              .filter((item) => isUserAllowed(item.roles))
+            const visibleMenuItems = menuItems
               .map((item) => {
-                const hasChildren = !!item.children;
+                if (item.children) {
+                  const allowedChildren = item.children.filter((child) =>
+                    hasPermission(user, child.permission),
+                  );
+                  if (allowedChildren.length === 0) return null;
+                  return { ...item, children: allowedChildren };
+                }
+                return hasPermission(user, item.permission) ? item : null;
+              })
+              .filter((item): item is SidebarMenuItem => item !== null);
+
+            return visibleMenuItems.map((item) => {
+                const hasChildren = !!item.children && item.children.length > 0;
                 const isActive = hasChildren
                   ? item.children!.some(
                       (child) => location.pathname === child.path,
@@ -533,13 +451,7 @@ export default function Sidebar({
 
                   {hasChildren && isExpanded && !collapsed && (
                     <div className="flex flex-col space-y-1 pl-12 pr-2 animate-in slide-in-from-top-2 duration-200">
-                      {item
-                        .children!.filter(
-                          (child) =>
-                            !("roles" in child) ||
-                            isUserAllowed((child as any).roles),
-                        )
-                        .map((child) => {
+                      {item.children!.map((child) => {
                           const isChildActive =
                             location.pathname === child.path;
                           return (
@@ -575,7 +487,7 @@ export default function Sidebar({
         <div className="p-4 border-t border-border/50 space-y-2">
           {/* Kiosk Açma Butonu */}
           {/* Kiosk Açma Butonu */}
-          {user?.role === "Admin" && (
+          {isAdminUser(user) && (
             <button
               onClick={() => useModuleStore.getState().openPopup()}
               className={cn(

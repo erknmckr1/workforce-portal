@@ -4,6 +4,7 @@ interface User {
   id_dec: string;
   name: string;
   surname: string;
+  role_id?: number;
   role: string;
   permissions: string[];
   leave_balance: number;
