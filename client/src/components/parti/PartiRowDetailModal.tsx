@@ -29,7 +29,12 @@ interface PartiRowDetailModalProps {
 export function PartiRowDetailModal({ row, onClose }: PartiRowDetailModalProps) {
   return (
     <Dialog open={!!row} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-3xl max-h-[88vh] overflow-hidden flex flex-col p-0 rounded-2xl border border-border bg-card">
+      <DialogContent
+        onEscapeKeyDown={(e) => {
+          e.stopPropagation();
+        }}
+        className="sm:max-w-3xl max-h-[88vh] overflow-hidden flex flex-col p-0 rounded-2xl border border-border bg-card"
+      >
         {row && (
           <>
             <DialogHeader className="p-4 sm:p-5 border-b border-border bg-muted/20">

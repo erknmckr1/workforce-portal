@@ -15,6 +15,7 @@ import apiClient from "@/lib/api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import DataTable, { type DataTableColumn } from "@/components/common/DataTable";
+import { STAGES, getStageById } from "@/components/parti/types";
 
 interface OperatorData {
   id_dec: string;
@@ -141,8 +142,9 @@ export default function PartiTakibi() {
       setPage(1);
       resetForm(false);
     },
-    onError: (error: any) => {
-      toast.error(error?.response?.data?.message || "Kayıt sırasında bir hata oluştu.");
+    onError: (error: unknown) => {
+      const err = error as { response?: { data?: { message?: string } } };
+      toast.error(err?.response?.data?.message || "Kayıt sırasında bir hata oluştu.");
     },
   });
 
@@ -424,14 +426,23 @@ export default function PartiTakibi() {
               <Activity size={13} />
               4. İşlem Seçimi
             </label>
-            {selectedIslem && (
-              <span className="text-[9px] xl:text-[11px] font-mono font-bold px-1.5 py-0.5 bg-secondary border border-border rounded text-foreground">
-                {ISLEMLER.find((i) => i.id === selectedIslem)?.label || selectedIslem}
-              </span>
-            )}
+            {selectedIslem && (() => {
+              const st = getStageById(selectedIslem);
+              return (
+                <span
+                  className={cn(
+                    "text-[9px] xl:text-[11px] font-mono font-black px-1.5 py-0.5 rounded border inline-flex items-center gap-1",
+                    st ? st.chipBg : "bg-secondary border-border text-foreground"
+                  )}
+                >
+                  {st && <span className={cn("w-1.5 h-1.5 rounded-full", st.dotBg)} />}
+                  {st?.label || selectedIslem}
+                </span>
+              );
+            })()}
           </div>
           <div className="grid grid-cols-4 gap-1.5 xl:gap-2.5">
-            {ISLEMLER.map((islem) => {
+            {STAGES.map((islem) => {
               const isSelected = selectedIslem === islem.id;
               const isDisabled = !operator || !partiNo.trim() || !altParti.trim();
 
@@ -444,12 +455,18 @@ export default function PartiTakibi() {
                   className={cn(
                     "h-10 xl:h-auto xl:py-4 px-1.5 rounded-xl border text-center font-black text-[11px] sm:text-xs xl:text-sm uppercase transition-all select-none cursor-pointer flex xl:flex-col items-center justify-center gap-1 xl:gap-1 active:scale-95 shadow-xs",
                     isDisabled && "opacity-40 cursor-not-allowed pointer-events-none",
-                    isSelected
-                      ? "bg-foreground text-background border-foreground shadow-md scale-[1.02] xl:scale-[1.03]"
-                      : "bg-secondary/60 border-border text-foreground hover:text-foreground hover:bg-secondary"
+                    isSelected ? islem.buttonSelected : islem.buttonIdle
                   )}
                 >
-                  <span className="text-[10px] xl:text-xs font-mono opacity-60">#{islem.id}</span>
+                  <span className="flex items-center gap-1 text-[10px] xl:text-xs font-mono opacity-80">
+                    <span
+                      className={cn(
+                        "w-1.5 h-1.5 rounded-full",
+                        isSelected ? "bg-white" : islem.dotBg
+                      )}
+                    />
+                    #{islem.id}
+                  </span>
                   <span className="truncate">{islem.label}</span>
                 </button>
               );
@@ -553,9 +570,20 @@ export default function PartiTakibi() {
                 {log.alt_parti}
               </td>
               <td className="py-3.5 px-3 font-bold text-foreground whitespace-nowrap">
-                <span className="px-2 py-0.5 rounded bg-secondary border border-border font-bold">
-                  {log.islem_label || `İşlem ${log.islem_id}`}
-                </span>
+                {(() => {
+                  const st = getStageById(log.islem_id);
+                  return (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-black text-[11px]",
+                        st ? st.chipBg : "bg-secondary border-border text-foreground"
+                      )}
+                    >
+                      {st && <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", st.dotBg)} />}
+                      {log.islem_label || st?.label || `İşlem ${log.islem_id}`}
+                    </span>
+                  );
+                })()}
               </td>
               <td className="py-3.5 px-3 text-right whitespace-nowrap">
                 {actionTypeNum === PARTI_ACTION_TYPES.BASLA || String(log.action_type) === "BASLA" ? (

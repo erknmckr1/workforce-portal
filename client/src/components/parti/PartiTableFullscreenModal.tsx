@@ -60,14 +60,14 @@ export function PartiTableFullscreenModal({
   onRowClick,
 }: PartiTableFullscreenModalProps) {
   useEffect(() => {
-    if (!open) return;
+    if (!open || disableEscapeClose) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !disableEscapeClose) {
-        onClose();
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[data-slot="dialog-content"]')) return;
+      onClose();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, disableEscapeClose, onClose]);
 
   if (!open) return null;

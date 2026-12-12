@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Activity,
   Calendar,
+  CalendarRange,
   X,
   Maximize2,
   ArrowUpDown,
@@ -33,6 +34,7 @@ import {
 import { PartiPivotTable } from "@/components/parti/PartiPivotTable";
 import { PartiTableFullscreenModal } from "@/components/parti/PartiTableFullscreenModal";
 import { PartiRowDetailModal } from "@/components/parti/PartiRowDetailModal";
+import { PartiScheduleModal } from "@/components/parti/PartiScheduleModal";
 
 const formatYmd = (d: Date) => {
   const year = d.getFullYear();
@@ -53,6 +55,7 @@ export default function PartiRaporuPage() {
   const [pageSize, setPageSize] = useState(25);
   const [selectedRow, setSelectedRow] = useState<PartiReportRow | null>(null);
   const [isTableFullscreen, setIsTableFullscreen] = useState(false);
+  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
 
   const dateParams = useMemo(() => {
     const today = new Date();
@@ -546,6 +549,16 @@ export default function PartiRaporuPage() {
 
             <button
               type="button"
+              onClick={() => setIsScheduleOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 h-7 rounded-lg font-bold text-[11px] uppercase tracking-wider border bg-violet-500/10 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400 border-violet-500/25 transition-all cursor-pointer active:scale-95"
+              title="Proses x Tarih Çizelgesini Aç"
+            >
+              <CalendarRange size={13} />
+              <span>Çizelge</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setIsTableFullscreen(true)}
               className="flex items-center gap-1.5 px-2.5 h-7 rounded-lg font-bold text-[11px] uppercase tracking-wider border bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/25 transition-all cursor-pointer active:scale-95"
               title="Tabloyu Tam Ekran Görüntüle"
@@ -598,7 +611,18 @@ export default function PartiRaporuPage() {
       />
 
       {/* ========================================================= */}
-      {/* 4. SATIR DETAY MODALI (AYRI COMPONENT)                    */}
+      {/* 4. PROSES x TARİH ÇİZELGE MODALI (AYRI COMPONENT)         */}
+      {/* ========================================================= */}
+      <PartiScheduleModal
+        open={isScheduleOpen}
+        onClose={() => setIsScheduleOpen(false)}
+        disableEscapeClose={!!selectedRow}
+        rows={sortedRows}
+        onRowClick={setSelectedRow}
+      />
+
+      {/* ========================================================= */}
+      {/* 5. SATIR DETAY MODALI (AYRI COMPONENT)                    */}
       {/* ========================================================= */}
       <PartiRowDetailModal row={selectedRow} onClose={() => setSelectedRow(null)} />
     </div>
