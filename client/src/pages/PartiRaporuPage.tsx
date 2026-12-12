@@ -23,18 +23,27 @@ import { toast } from "sonner";
 import {
   STAGES,
   formatDatePart,
-  formatTimePart,
-  formatDurationHMS,
+  formatTimeHM,
+  formatDurationHM,
   formatShortDuration,
   type PartiReportResponse,
   type PartiReportRow,
   type PartiSortOption,
   type PartiStatusFilter,
+  type StageKey,
 } from "@/components/parti/types";
 import { PartiPivotTable } from "@/components/parti/PartiPivotTable";
 import { PartiTableFullscreenModal } from "@/components/parti/PartiTableFullscreenModal";
 import { PartiRowDetailModal } from "@/components/parti/PartiRowDetailModal";
 import { PartiScheduleModal } from "@/components/parti/PartiScheduleModal";
+
+type CardStatusFilter = "COMPLETED" | "ACTIVE" | "ANOMALY";
+
+const CARD_STATUS_LABELS: Record<CardStatusFilter, string> = {
+  COMPLETED: "Tamamlanan",
+  ACTIVE: "Aktif / Açık",
+  ANOMALY: "Hatalı / Eksik",
+};
 
 const formatYmd = (d: Date) => {
   const year = d.getFullYear();
@@ -56,6 +65,9 @@ export default function PartiRaporuPage() {
   const [selectedRow, setSelectedRow] = useState<PartiReportRow | null>(null);
   const [isTableFullscreen, setIsTableFullscreen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  // Kart bazlı çoklu filtreler
+  const [selectedStatusCards, setSelectedStatusCards] = useState<CardStatusFilter[]>([]);
+  const [selectedStageCards, setSelectedStageCards] = useState<StageKey[]>([]);
 
   const dateParams = useMemo(() => {
     const today = new Date();
@@ -132,7 +144,31 @@ export default function PartiRaporuPage() {
     setPage(1);
   };
 
-  // Sıralanmış tüm satırlar (Excel ihracında da bu sıra korunur)
+  // Kartlara tıklama ile çoklu filtre aç/kapat
+  const toggleStatusCard = (statusKey: CardStatusFilter) => {
+    setSelectedStatusCards((prev) =>
+      prev.includes(statusKey) ? prev.filter((k) => k !== statusKey) : [...prev, statusKey]
+    );
+    setPage(1);
+  };
+
+  const toggleStageCard = (stageKey: StageKey) => {
+    setSelectedStageCards((prev) =>
+      prev.includes(stageKey) ? prev.filter((k) => k !== stageKey) : [...prev, stageKey]
+    );
+    setPage(1);
+  };
+
+  const clearCardFilters = () => {
+    setSelectedStatusCards([]);
+    setSelectedStageCards([]);
+    setPage(1);
+  };
+
+  const hasActiveCardFilters =
+    selectedStatusCards.length > 0 || selectedStageCards.length > 0;
+
+  // Sıralanmış tüm satırlar
   const sortedRows = useMemo(() => {
     const raw = data?.rows || [];
     if (sortBy === "LATEST") return raw;
@@ -154,15 +190,50 @@ export default function PartiRaporuPage() {
     });
   }, [data?.rows, sortBy]);
 
-  const totalRowsCount = sortedRows.length;
+  // Kart seçimlerine göre filtrelenmiş satırlar (Excel ve Çizelge de buradan beslenir)
+  const visibleRows = useMemo(() => {
+    if (selectedStatusCards.length === 0 && selectedStageCards.length === 0) {
+      return sortedRows;
+    }
+
+    return sortedRows.filter((row) => {
+      // Hem durum hem aşama seçiliyse: seçili aşamalardan en az birinde seçili durumlardan biri sağlanmalı
+      if (selectedStatusCards.length > 0 && selectedStageCards.length > 0) {
+        return selectedStageCards.some((stageKey) => {
+          const cell = row.stages[stageKey];
+          return selectedStatusCards.some((st) => {
+            if (st === "COMPLETED") return cell.status === "COMPLETED";
+            if (st === "ACTIVE") return cell.status === "IN_PROGRESS";
+            if (st === "ANOMALY") return cell.hasAnomaly;
+            return false;
+          });
+        });
+      }
+
+      // Yalnızca durum kart(lar)ı seçiliyse
+      if (selectedStatusCards.length > 0) {
+        return selectedStatusCards.some((st) => {
+          if (st === "COMPLETED") return row.completedStages === 4;
+          if (st === "ACTIVE") return row.inProgressStages > 0;
+          if (st === "ANOMALY") return row.hasAnomaly;
+          return false;
+        });
+      }
+
+      // Yalnızca aşama kart(lar)ı seçiliyse: seçili aşamalardan en az birinde kayıt bulunan satırlar
+      return selectedStageCards.some((stageKey) => row.stages[stageKey].status !== "EMPTY");
+    });
+  }, [sortedRows, selectedStatusCards, selectedStageCards]);
+
+  const totalRowsCount = visibleRows.length;
   const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(totalRowsCount / pageSize));
   const safePage = Math.min(page, totalPages);
 
   const paginatedRows = useMemo(() => {
-    if (pageSize === 0) return sortedRows;
+    if (pageSize === 0) return visibleRows;
     const start = (safePage - 1) * pageSize;
-    return sortedRows.slice(start, start + pageSize);
-  }, [sortedRows, safePage, pageSize]);
+    return visibleRows.slice(start, start + pageSize);
+  }, [visibleRows, safePage, pageSize]);
 
   const summary = data?.summary || {
     totalParties: 0,
@@ -176,7 +247,7 @@ export default function PartiRaporuPage() {
 
   // Excel (.xlsx) Export — Filtrelenen TÜM satırları (sayfalama olmadan) 2 katmanlı başlıkla indirir
   const handleExportExcel = () => {
-    if (sortedRows.length === 0) {
+    if (visibleRows.length === 0) {
       toast.warning("Dışa aktarılacak kayıt bulunamadı.");
       return;
     }
@@ -234,15 +305,15 @@ export default function PartiRaporuPage() {
         "Toplam Süre",
       ];
 
-      const dataRows = sortedRows.map((row) => {
+      const dataRows = visibleRows.map((row) => {
         const stageCells = STAGES.flatMap((st) => {
           const cell = row.stages[st.key];
           return [
             formatDatePart(cell.startAt) || "-",
-            formatTimePart(cell.startAt) || "-",
+            formatTimeHM(cell.startAt) || "-",
             formatDatePart(cell.endAt) || (cell.status === "IN_PROGRESS" ? "Devam Ediyor" : "-"),
-            formatTimePart(cell.endAt) || "-",
-            cell.durationSeconds !== null ? formatDurationHMS(cell.durationSeconds) : "-",
+            formatTimeHM(cell.endAt) || "-",
+            cell.durationSeconds !== null ? formatDurationHM(cell.durationSeconds) : "-",
           ];
         });
 
@@ -250,7 +321,7 @@ export default function PartiRaporuPage() {
           row.parti_no,
           row.alt_parti,
           ...stageCells,
-          row.totalDurationSeconds > 0 ? formatDurationHMS(row.totalDurationSeconds) : "-",
+          row.totalDurationSeconds > 0 ? formatDurationHM(row.totalDurationSeconds) : "-",
         ];
       });
 
@@ -279,7 +350,7 @@ export default function PartiRaporuPage() {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "Parti Süre Raporu");
       XLSX.writeFile(wb, `Parti_Sure_Raporu_${format(new Date(), "yyyyMMdd_HHmm")}.xlsx`);
-      toast.success(`Excel raporu indirildi (${sortedRows.length} satır).`);
+      toast.success(`Excel raporu indirildi (${visibleRows.length} satır).`);
     } catch (err) {
       console.error("Excel export error:", err);
       toast.error("Excel dosyası oluşturulurken hata oluştu.");
@@ -428,84 +499,153 @@ export default function PartiRaporuPage() {
           </div>
         </div>
 
-        {/* Kompakt Özet & Aşama Süre Şeridi */}
+        {/* Kompakt Özet & Aşama Süre Şeridi (Tek Tıklama ile Çoklu Filtre) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 pt-2 border-t border-border/70">
-          <div className="px-2.5 py-1.5 rounded-xl bg-secondary/40 border border-border flex flex-col justify-between">
-            <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground truncate">
-              Parti / Alt Parti
-            </span>
+          {/* Tümü / Filtre Temizle Kartı */}
+          <button
+            type="button"
+            onClick={clearCardFilters}
+            className={cn(
+              "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left select-none transition-all",
+              hasActiveCardFilters
+                ? "bg-secondary/30 border-border hover:bg-secondary/60 cursor-pointer"
+                : "bg-secondary/50 border-border cursor-default"
+            )}
+            title={
+              hasActiveCardFilters
+                ? "Tüm kart filtrelerini temizlemek için tıklayın"
+                : "Toplam parti ve alt parti sayısı"
+            }
+          >
+            <div className="flex items-center justify-between gap-1 w-full">
+              <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground truncate">
+                Parti / Alt Parti
+              </span>
+              {hasActiveCardFilters && (
+                <span className="text-[8px] font-black text-indigo-500 uppercase">Sıfırla</span>
+              )}
+            </div>
             <div className="mt-0.5 flex items-baseline gap-1">
               <span className="text-base font-black text-foreground leading-none">{summary.totalParties}</span>
               <span className="text-[10px] font-bold text-muted-foreground">
                 / {summary.totalSubParties} satır
               </span>
             </div>
-          </div>
+          </button>
 
-          <div className="px-2.5 py-1.5 rounded-xl bg-secondary/40 border border-border flex flex-col justify-between">
-            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1 truncate">
-              <CheckCircle2 size={10} className="shrink-0" />
-              Tamamlanan
-            </span>
+          {/* Tamamlanan (4/4) */}
+          <button
+            type="button"
+            onClick={() => toggleStatusCard("COMPLETED")}
+            className={cn(
+              "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left select-none transition-all cursor-pointer active:scale-[0.98]",
+              selectedStatusCards.includes("COMPLETED")
+                ? "bg-emerald-500/15 border-emerald-500 ring-2 ring-emerald-500/35 shadow-xs"
+                : "bg-secondary/40 border-border hover:bg-secondary/70"
+            )}
+            title="Tamamlanan (4/4) kayıtları filtrelemek için tıklayın (çoklu seçim destekli)"
+          >
+            <div className="flex items-center justify-between gap-1 w-full">
+              <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1 truncate">
+                <CheckCircle2 size={10} className="shrink-0" />
+                Tamamlanan
+              </span>
+              {selectedStatusCards.includes("COMPLETED") && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              )}
+            </div>
             <div className="mt-0.5 flex items-baseline gap-1">
               <span className="text-base font-black text-foreground leading-none">
                 {summary.fullyCompletedSubParties}
               </span>
               <span className="text-[10px] font-bold text-muted-foreground">alt parti</span>
             </div>
-          </div>
+          </button>
 
-          <div className="px-2.5 py-1.5 rounded-xl bg-secondary/40 border border-border flex flex-col justify-between">
-            <span className="text-[9px] font-black uppercase tracking-wider text-indigo-500 flex items-center gap-1 truncate">
-              <Activity size={10} className="shrink-0" />
-              Aktif / Açık
-            </span>
+          {/* Aktif / Açık */}
+          <button
+            type="button"
+            onClick={() => toggleStatusCard("ACTIVE")}
+            className={cn(
+              "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left select-none transition-all cursor-pointer active:scale-[0.98]",
+              selectedStatusCards.includes("ACTIVE")
+                ? "bg-indigo-500/15 border-indigo-500 ring-2 ring-indigo-500/35 shadow-xs"
+                : "bg-secondary/40 border-border hover:bg-secondary/70"
+            )}
+            title="Devam eden / açık kayıtları filtrelemek için tıklayın (çoklu seçim destekli)"
+          >
+            <div className="flex items-center justify-between gap-1 w-full">
+              <span className="text-[9px] font-black uppercase tracking-wider text-indigo-500 flex items-center gap-1 truncate">
+                <Activity size={10} className="shrink-0" />
+                Aktif / Açık
+              </span>
+              {selectedStatusCards.includes("ACTIVE") && (
+                <span className="w-2 h-2 rounded-full bg-indigo-500 shrink-0" />
+              )}
+            </div>
             <div className="mt-0.5 flex items-baseline gap-1">
               <span className="text-base font-black text-foreground leading-none">
                 {summary.activeInProgressRows}
               </span>
               <span className="text-[10px] font-bold text-muted-foreground">satır</span>
             </div>
-          </div>
+          </button>
 
+          {/* Hatalı / Eksik Basım */}
           <button
             type="button"
-            onClick={() => handleStatusFilterChange(statusFilter === "ANOMALY" ? "ALL" : "ANOMALY")}
+            onClick={() => toggleStatusCard("ANOMALY")}
             className={cn(
-              "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left transition-colors cursor-pointer",
-              statusFilter === "ANOMALY"
-                ? "bg-amber-500/15 border-amber-500/40"
+              "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left select-none transition-all cursor-pointer active:scale-[0.98]",
+              selectedStatusCards.includes("ANOMALY")
+                ? "bg-amber-500/20 border-amber-500 ring-2 ring-amber-500/35 shadow-xs"
                 : "bg-secondary/40 border-border hover:bg-secondary/70"
             )}
-            title="Eksik veya çift basım içeren satırları filtrelemek için tıklayın"
+            title="Hatalı veya eksik basım içeren satırları filtrelemek için tıklayın (çoklu seçim destekli)"
           >
-            <span className="text-[9px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1 truncate">
-              <AlertTriangle size={10} className="shrink-0" />
-              Hatalı / Eksik
-            </span>
+            <div className="flex items-center justify-between gap-1 w-full">
+              <span className="text-[9px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1 truncate">
+                <AlertTriangle size={10} className="shrink-0" />
+                Hatalı / Eksik
+              </span>
+              {selectedStatusCards.includes("ANOMALY") && (
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+              )}
+            </div>
             <div className="mt-0.5 flex items-baseline gap-1">
               <span className="text-base font-black text-foreground leading-none">{summary.anomalyRows}</span>
               <span className="text-[10px] font-bold text-muted-foreground">satır</span>
             </div>
           </button>
 
-          {/* 4 Aşamanın Medyan Süreleri */}
+          {/* 4 Aşamanın Medyan Süre Kartları (Tek Tıklama ile Çoklu Aşama Filtresi) */}
           {STAGES.map((st) => {
             const stat = stageStats.find((s) => s.key === st.key);
+            const isSelected = selectedStageCards.includes(st.key);
             return (
-              <div
+              <button
                 key={st.key}
-                className={cn("px-2.5 py-1.5 rounded-xl border flex flex-col justify-between", st.cellBg, st.borderColor)}
+                type="button"
+                onClick={() => toggleStageCard(st.key)}
+                className={cn(
+                  "px-2.5 py-1.5 rounded-xl border flex flex-col justify-between text-left select-none transition-all cursor-pointer active:scale-[0.98]",
+                  st.cellBg,
+                  isSelected
+                    ? "ring-2 ring-foreground/70 border-foreground/60 shadow-xs"
+                    : cn(st.borderColor, "hover:brightness-95 dark:hover:brightness-110")
+                )}
+                title={`${st.label} aşamasına göre filtrelemek için tıklayın (diğer kartlarla birleştirilebilir)`}
               >
-                <div className="flex items-center justify-between gap-1">
-                  <span className={cn("text-[9px] font-black uppercase tracking-wider truncate", st.accentText)}>
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <span className={cn("text-[9px] font-black uppercase tracking-wider truncate flex items-center gap-1", st.accentText)}>
+                    {isSelected && <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", st.dotBg)} />}
                     {st.label}
                   </span>
                   <span className="text-[9px] font-mono font-bold text-muted-foreground shrink-0">
                     {stat?.completedCount ?? 0}
                   </span>
                 </div>
-                <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                <div className="mt-0.5 flex items-baseline justify-between gap-1 w-full">
                   <span className="text-xs font-black font-mono text-foreground leading-none">
                     {formatShortDuration(stat?.medianSeconds || 0)}
                   </span>
@@ -513,7 +653,7 @@ export default function PartiRaporuPage() {
                     medyan
                   </span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -524,15 +664,69 @@ export default function PartiRaporuPage() {
       {/* ========================================================= */}
       <div className="flex-1 min-h-0 bg-card border border-border rounded-2xl shadow-xs overflow-hidden flex flex-col">
         <div className="shrink-0 px-3 sm:px-3.5 py-1.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/20">
-          <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-muted-foreground">
             <Clock size={14} className="text-indigo-500 shrink-0" />
             <span>
               Toplam <strong className="text-foreground">{totalRowsCount}</strong> alt parti satırı
             </span>
-            <span className="hidden md:inline text-border">•</span>
-            <span className="hidden md:inline text-[11px]">
-              Ham hareket geçmişini ve operatör bilgisini görmek için herhangi bir satıra tıklayın
-            </span>
+
+            {hasActiveCardFilters ? (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-border">•</span>
+                {selectedStatusCards.map((stKey) => (
+                  <span
+                    key={stKey}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-black"
+                  >
+                    {CARD_STATUS_LABELS[stKey]}
+                    <button
+                      type="button"
+                      onClick={() => toggleStatusCard(stKey)}
+                      className="hover:text-foreground cursor-pointer"
+                      title="Filtreyi kaldır"
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                ))}
+                {selectedStageCards.map((stageKey) => {
+                  const stageObj = STAGES.find((s) => s.key === stageKey);
+                  return (
+                    <span
+                      key={stageKey}
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-black",
+                        stageObj ? stageObj.chipBg : "bg-secondary border-border text-foreground"
+                      )}
+                    >
+                      {stageObj?.label || stageKey}
+                      <button
+                        type="button"
+                        onClick={() => toggleStageCard(stageKey)}
+                        className="hover:opacity-75 cursor-pointer"
+                        title="Filtreyi kaldır"
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={clearCardFilters}
+                  className="text-[10px] font-black text-muted-foreground hover:text-destructive underline underline-offset-2 ml-1 cursor-pointer"
+                >
+                  Temizle
+                </button>
+              </div>
+            ) : (
+              <>
+                <span className="hidden md:inline text-border">•</span>
+                <span className="hidden md:inline text-[11px]">
+                  Kartlara tıklayarak çoklu filtreleyebilir, satıra tıklayarak detay görebilirsiniz
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -579,6 +773,7 @@ export default function PartiRaporuPage() {
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={handlePageSizeChange}
+          highlightedStages={selectedStageCards}
           scrollContainerClassName="flex-1 min-h-0"
         />
       </div>
@@ -617,7 +812,7 @@ export default function PartiRaporuPage() {
         open={isScheduleOpen}
         onClose={() => setIsScheduleOpen(false)}
         disableEscapeClose={!!selectedRow}
-        rows={sortedRows}
+        rows={visibleRows}
         onRowClick={setSelectedRow}
       />
 

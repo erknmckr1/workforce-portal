@@ -192,6 +192,19 @@ export const formatTimePart = (iso: string | null): string => {
   });
 };
 
+// Saniyesiz saat -> "16:48" (TR saati)
+export const formatTimeHM = (iso: string | null): string => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("tr-TR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Europe/Istanbul",
+  });
+};
+
 // Saniye -> HH:MM:SS (24 saatten büyükse toplam saati doğru gösterir)
 export const formatDurationHMS = (totalSeconds: number | null | undefined): string => {
   if (totalSeconds === null || totalSeconds === undefined || totalSeconds < 0) return "";
@@ -199,6 +212,14 @@ export const formatDurationHMS = (totalSeconds: number | null | undefined): stri
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = Math.floor(totalSeconds % 60);
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+};
+
+// Saniye -> HH:MM (saniyesiz, 24 saatten büyükse toplam saati doğru gösterir)
+export const formatDurationHM = (totalSeconds: number | null | undefined): string => {
+  if (totalSeconds === null || totalSeconds === undefined || totalSeconds < 0) return "";
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
 };
 
 export const formatShortDuration = (totalSeconds: number): string => {

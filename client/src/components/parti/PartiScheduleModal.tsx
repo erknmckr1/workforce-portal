@@ -17,8 +17,8 @@ import { cn } from "@/lib/utils";
 import {
   STAGES,
   formatDatePart,
-  formatTimePart,
-  formatDurationHMS,
+  formatTimeHM,
+  formatDurationHM,
   formatShortDuration,
   type PartiReportRow,
 } from "./types";
@@ -735,11 +735,11 @@ export function PartiScheduleModal({
                                       <div className="text-[10px] font-mono opacity-80 flex items-center justify-between gap-1">
                                         <span>
                                           {blk.cell.startAt
-                                            ? formatTimePart(blk.cell.startAt).slice(0, 5)
+                                            ? formatTimeHM(blk.cell.startAt)
                                             : "Yok"}{" "}
                                           →{" "}
                                           {blk.cell.endAt
-                                            ? formatTimePart(blk.cell.endAt).slice(0, 5)
+                                            ? formatTimeHM(blk.cell.endAt)
                                             : blk.kind === "ONGOING"
                                             ? "..."
                                             : "Yok"}
@@ -784,11 +784,11 @@ export function PartiScheduleModal({
               <span className="text-border">•</span>
               <span className="font-mono">
                 {hoveredBlock.cell.startAt
-                  ? `${formatDatePart(hoveredBlock.cell.startAt)} ${formatTimePart(hoveredBlock.cell.startAt)}`
+                  ? `${formatDatePart(hoveredBlock.cell.startAt)} ${formatTimeHM(hoveredBlock.cell.startAt)}`
                   : "Başlangıç Yok"}{" "}
                 →{" "}
                 {hoveredBlock.cell.endAt
-                  ? `${formatDatePart(hoveredBlock.cell.endAt)} ${formatTimePart(hoveredBlock.cell.endAt)}`
+                  ? `${formatDatePart(hoveredBlock.cell.endAt)} ${formatTimeHM(hoveredBlock.cell.endAt)}`
                   : hoveredBlock.kind === "ONGOING"
                   ? "Devam Ediyor"
                   : "Bitiş Yok"}
@@ -797,7 +797,7 @@ export function PartiScheduleModal({
                 <>
                   <span className="text-border">•</span>
                   <span className="font-mono font-black text-foreground">
-                    Süre: {formatDurationHMS(hoveredBlock.durationSeconds)}
+                    Süre: {formatDurationHM(hoveredBlock.durationSeconds)}
                   </span>
                 </>
               )}
