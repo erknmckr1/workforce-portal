@@ -314,10 +314,10 @@ const buildStageCell = (
 
   if (firstStart) {
     const startMs = new Date(firstStart.record_date).getTime();
-    matchedEnd =
-      ends.find((e) => new Date(e.record_date).getTime() >= startMs) || null;
+    const validEnds = ends.filter((e) => new Date(e.record_date).getTime() >= startMs);
+    matchedEnd = validEnds[validEnds.length - 1] || null;
   } else if (ends.length > 0) {
-    matchedEnd = ends[0];
+    matchedEnd = ends[ends.length - 1];
   }
 
   let status: StageCell["status"] = "EMPTY";

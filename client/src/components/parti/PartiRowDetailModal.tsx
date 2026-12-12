@@ -135,7 +135,7 @@ export function PartiRowDetailModal({ row, onClose }: PartiRowDetailModalProps) 
             <div className="px-4 py-2.5 border-t border-border bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground font-medium">
               <span className="flex items-center gap-1.5">
                 <Info size={13} className="text-indigo-500" />
-                Süre hesabı ilk BAŞLADI ve sonrasındaki ilk BİTTİ kaydı arasındaki farktan alınır.
+                Süre hesabı ilk BAŞLADI ve sonrasındaki son BİTTİ kaydı arasındaki farktan alınır.
               </span>
             </div>
           </>
