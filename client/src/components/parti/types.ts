@@ -1,6 +1,12 @@
 export type StageKey = "tambir" | "ct1" | "kurutma" | "eritme";
 
-export type PartiStatusFilter = "ALL" | "COMPLETED" | "IN_PROGRESS" | "ANOMALY";
+export type CardStatusFilter = "COMPLETED" | "ACTIVE" | "ANOMALY";
+
+export const CARD_STATUS_LABELS: Record<CardStatusFilter, string> = {
+  COMPLETED: "Tamamlanan (4/4)",
+  ACTIVE: "Aktif / Açık",
+  ANOMALY: "Hatalı / Eksik",
+};
 
 export type PartiSortOption = "LATEST" | "PARTI_DESC" | "PARTI_ASC";
 

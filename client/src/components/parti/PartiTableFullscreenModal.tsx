@@ -9,8 +9,16 @@ import {
   Minimize2,
   ArrowUpDown,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { PartiPivotTable } from "./PartiPivotTable";
-import type { PartiReportRow, PartiSortOption, PartiStatusFilter } from "./types";
+import {
+  STAGES,
+  CARD_STATUS_LABELS,
+  type CardStatusFilter,
+  type PartiReportRow,
+  type PartiSortOption,
+  type StageKey,
+} from "./types";
 
 interface PartiTableFullscreenModalProps {
   open: boolean;
@@ -22,8 +30,11 @@ interface PartiTableFullscreenModalProps {
   isFetching: boolean;
   search: string;
   onSearchChange: (val: string) => void;
-  statusFilter: PartiStatusFilter;
-  onStatusFilterChange: (val: PartiStatusFilter) => void;
+  selectedStatusCards: CardStatusFilter[];
+  selectedStageCards: StageKey[];
+  onToggleStatusCard: (statusKey: CardStatusFilter) => void;
+  onToggleStageCard: (stageKey: StageKey) => void;
+  onClearCardFilters: () => void;
   sortBy: PartiSortOption;
   onSortByChange: (val: PartiSortOption) => void;
   page: number;
@@ -46,8 +57,11 @@ export function PartiTableFullscreenModal({
   isFetching,
   search,
   onSearchChange,
-  statusFilter,
-  onStatusFilterChange,
+  selectedStatusCards,
+  selectedStageCards,
+  onToggleStatusCard,
+  onToggleStageCard,
+  onClearCardFilters,
   sortBy,
   onSortByChange,
   page,
@@ -72,12 +86,15 @@ export function PartiTableFullscreenModal({
 
   if (!open) return null;
 
+  const hasActiveCardFilters =
+    selectedStatusCards.length > 0 || selectedStageCards.length > 0;
+
   return (
     <div className="fixed inset-0 z-60 bg-background/95 backdrop-blur-md p-2.5 sm:p-4 flex flex-col animate-in fade-in duration-150">
       <div className="bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0">
         {/* Tam Ekran Üst Araç Çubuğu */}
         <div className="px-3.5 sm:px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/20">
-          <div className="flex items-center gap-2 text-xs font-bold text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-muted-foreground">
             <Clock size={14} className="text-indigo-500 shrink-0" />
             <span className="text-foreground font-black uppercase tracking-tight">
               Parti Süre Matrisi
@@ -86,6 +103,57 @@ export function PartiTableFullscreenModal({
             <span>
               Toplam <strong className="text-foreground">{totalRowsCount}</strong> alt parti satırı
             </span>
+
+            {hasActiveCardFilters && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-border">•</span>
+                {selectedStatusCards.map((stKey) => (
+                  <span
+                    key={stKey}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-black"
+                  >
+                    {CARD_STATUS_LABELS[stKey]}
+                    <button
+                      type="button"
+                      onClick={() => onToggleStatusCard(stKey)}
+                      className="hover:text-foreground cursor-pointer"
+                      title="Filtreyi kaldır"
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                ))}
+                {selectedStageCards.map((stageKey) => {
+                  const stageObj = STAGES.find((s) => s.key === stageKey);
+                  return (
+                    <span
+                      key={stageKey}
+                      className={cn(
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-black",
+                        stageObj ? stageObj.chipBg : "bg-secondary border-border text-foreground"
+                      )}
+                    >
+                      {stageObj?.label || stageKey}
+                      <button
+                        type="button"
+                        onClick={() => onToggleStageCard(stageKey)}
+                        className="hover:opacity-75 cursor-pointer"
+                        title="Filtreyi kaldır"
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={onClearCardFilters}
+                  className="text-[10px] font-black text-muted-foreground hover:text-destructive underline underline-offset-2 ml-1 cursor-pointer"
+                >
+                  Temizle
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -127,18 +195,6 @@ export function PartiTableFullscreenModal({
                 <option value="PARTI_ASC">Parti No (K → B)</option>
               </select>
             </div>
-
-            {/* Durum Filtresi */}
-            <select
-              value={statusFilter}
-              onChange={(e) => onStatusFilterChange(e.target.value as PartiStatusFilter)}
-              className="h-7 px-2 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground outline-none cursor-pointer"
-            >
-              <option value="ALL">Tüm Durumlar</option>
-              <option value="COMPLETED">Tamamlanan (4/4)</option>
-              <option value="IN_PROGRESS">Devam Eden / Eksik</option>
-              <option value="ANOMALY">Hatalı / Eksik Basım</option>
-            </select>
 
             {/* Yenile */}
             <button
@@ -197,6 +253,7 @@ export function PartiTableFullscreenModal({
           pageSize={pageSize}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
+          highlightedStages={selectedStageCards}
           scrollContainerClassName="flex-1 min-h-0"
         />
       </div>

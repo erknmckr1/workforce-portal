@@ -22,14 +22,15 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   STAGES,
+  CARD_STATUS_LABELS,
   formatDatePart,
   formatTimeHM,
   formatDurationHM,
   formatShortDuration,
+  type CardStatusFilter,
   type PartiReportResponse,
   type PartiReportRow,
   type PartiSortOption,
-  type PartiStatusFilter,
   type StageKey,
 } from "@/components/parti/types";
 import { PartiPivotTable } from "@/components/parti/PartiPivotTable";
@@ -37,12 +38,12 @@ import { PartiTableFullscreenModal } from "@/components/parti/PartiTableFullscre
 import { PartiRowDetailModal } from "@/components/parti/PartiRowDetailModal";
 import { PartiScheduleModal } from "@/components/parti/PartiScheduleModal";
 
-type CardStatusFilter = "COMPLETED" | "ACTIVE" | "ANOMALY";
-
-const CARD_STATUS_LABELS: Record<CardStatusFilter, string> = {
-  COMPLETED: "Tamamlanan",
-  ACTIVE: "Aktif / Açık",
-  ANOMALY: "Hatalı / Eksik",
+const DATE_PRESET_LABELS: Record<"ALL" | "TODAY" | "LAST_7" | "THIS_MONTH" | "CUSTOM", string> = {
+  ALL: "Tüm Zamanlar",
+  TODAY: "Bugün",
+  LAST_7: "Son 7 Gün",
+  THIS_MONTH: "Bu Ay",
+  CUSTOM: "Özel Tarih",
 };
 
 const formatYmd = (d: Date) => {
@@ -57,7 +58,6 @@ export default function PartiRaporuPage() {
   const [datePreset, setDatePreset] = useState<"ALL" | "TODAY" | "LAST_7" | "THIS_MONTH" | "CUSTOM">("ALL");
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
-  const [statusFilter, setStatusFilter] = useState<PartiStatusFilter>("ALL");
   const [operatorFilter, setOperatorFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState<PartiSortOption>("LATEST");
   const [page, setPage] = useState(1);
@@ -65,7 +65,7 @@ export default function PartiRaporuPage() {
   const [selectedRow, setSelectedRow] = useState<PartiReportRow | null>(null);
   const [isTableFullscreen, setIsTableFullscreen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
-  // Kart bazlı çoklu filtreler
+  // Kart bazlı çoklu filtreler (tek durum/aşama filtre kaynağı)
   const [selectedStatusCards, setSelectedStatusCards] = useState<CardStatusFilter[]>([]);
   const [selectedStageCards, setSelectedStageCards] = useState<StageKey[]>([]);
 
@@ -94,14 +94,13 @@ export default function PartiRaporuPage() {
   }, [datePreset, customStartDate, customEndDate]);
 
   const { data, isLoading, isFetching, refetch } = useQuery<PartiReportResponse>({
-    queryKey: ["partiReport", search, dateParams.startDate, dateParams.endDate, statusFilter, operatorFilter],
+    queryKey: ["partiReport", search, dateParams.startDate, dateParams.endDate, operatorFilter],
     queryFn: async () => {
       const res = await apiClient.get("/mes/parti-report", {
         params: {
           search: search.trim() || undefined,
           startDate: dateParams.startDate,
           endDate: dateParams.endDate,
-          status: statusFilter,
           operator_id: operatorFilter !== "ALL" ? operatorFilter : undefined,
         },
       });
@@ -121,14 +120,16 @@ export default function PartiRaporuPage() {
   };
   const handleCustomStartDateChange = (val: string) => {
     setCustomStartDate(val);
+    if (val && customEndDate && val > customEndDate) {
+      setCustomEndDate(val);
+    }
     setPage(1);
   };
   const handleCustomEndDateChange = (val: string) => {
     setCustomEndDate(val);
-    setPage(1);
-  };
-  const handleStatusFilterChange = (val: PartiStatusFilter) => {
-    setStatusFilter(val);
+    if (val && customStartDate && val < customStartDate) {
+      setCustomStartDate(val);
+    }
     setPage(1);
   };
   const handleOperatorFilterChange = (val: string) => {
@@ -165,6 +166,17 @@ export default function PartiRaporuPage() {
     setPage(1);
   };
 
+  const clearAllFilters = () => {
+    setSearch("");
+    setDatePreset("ALL");
+    setCustomStartDate("");
+    setCustomEndDate("");
+    setOperatorFilter("ALL");
+    setSelectedStatusCards([]);
+    setSelectedStageCards([]);
+    setPage(1);
+  };
+
   const hasActiveCardFilters =
     selectedStatusCards.length > 0 || selectedStageCards.length > 0;
 
@@ -196,28 +208,34 @@ export default function PartiRaporuPage() {
       return sortedRows;
     }
 
+    const wantCompleted = selectedStatusCards.includes("COMPLETED");
+    const wantActive = selectedStatusCards.includes("ACTIVE");
+    const wantAnomaly = selectedStatusCards.includes("ANOMALY");
+    const hasLifecycleFilter = wantCompleted || wantActive;
+
     return sortedRows.filter((row) => {
-      // Hem durum hem aşama seçiliyse: seçili aşamalardan en az birinde seçili durumlardan biri sağlanmalı
+      // Hem durum hem aşama seçiliyse: seçili aşamalardan en az biri hem yaşam döngüsü hem hata koşulunu sağlamalı
       if (selectedStatusCards.length > 0 && selectedStageCards.length > 0) {
         return selectedStageCards.some((stageKey) => {
           const cell = row.stages[stageKey];
-          return selectedStatusCards.some((st) => {
-            if (st === "COMPLETED") return cell.status === "COMPLETED";
-            if (st === "ACTIVE") return cell.status === "IN_PROGRESS";
-            if (st === "ANOMALY") return cell.hasAnomaly;
-            return false;
-          });
+          const lifecycleMatch =
+            !hasLifecycleFilter ||
+            (wantCompleted && cell.status === "COMPLETED") ||
+            (wantActive && cell.status === "IN_PROGRESS");
+          const anomalyMatch = !wantAnomaly || cell.hasAnomaly;
+          return lifecycleMatch && anomalyMatch;
         });
       }
 
-      // Yalnızca durum kart(lar)ı seçiliyse
+      // Yalnızca durum kart(lar)ı seçiliyse:
+      // Tamamlanan / Aktif kendi arasında VEYA, Hatalı/Eksik ise VE (kesişim) olarak çalışır
       if (selectedStatusCards.length > 0) {
-        return selectedStatusCards.some((st) => {
-          if (st === "COMPLETED") return row.completedStages === 4;
-          if (st === "ACTIVE") return row.inProgressStages > 0;
-          if (st === "ANOMALY") return row.hasAnomaly;
-          return false;
-        });
+        const lifecycleMatch =
+          !hasLifecycleFilter ||
+          (wantCompleted && row.completedStages === 4) ||
+          (wantActive && row.inProgressStages > 0);
+        const anomalyMatch = !wantAnomaly || row.hasAnomaly;
+        return lifecycleMatch && anomalyMatch;
       }
 
       // Yalnızca aşama kart(lar)ı seçiliyse: seçili aşamalardan en az birinde kayıt bulunan satırlar
@@ -243,7 +261,46 @@ export default function PartiRaporuPage() {
     anomalyRows: 0,
   };
   const stageStats = data?.stageStats || [];
-  const availableOperators = data?.availableOperators || [];
+  const availableOperators = useMemo(
+    () => data?.availableOperators || [],
+    [data?.availableOperators]
+  );
+
+  // Çizelge modalında gösterilecek aktif dış filtre etiketleri
+  const activeExternalFilters = useMemo(() => {
+    const items: string[] = [];
+    if (search.trim()) items.push(`Parti: "${search.trim()}"`);
+    if (datePreset !== "ALL") {
+      if (datePreset === "CUSTOM") {
+        if (customStartDate || customEndDate) {
+          items.push(`Tarih: ${customStartDate || "…"} – ${customEndDate || "…"}`);
+        }
+      } else {
+        items.push(`Tarih: ${DATE_PRESET_LABELS[datePreset]}`);
+      }
+    }
+    if (operatorFilter !== "ALL") {
+      const opName = availableOperators.find((o) => o.id === operatorFilter)?.name || operatorFilter;
+      items.push(`Operatör: ${opName}`);
+    }
+    for (const stKey of selectedStatusCards) {
+      items.push(CARD_STATUS_LABELS[stKey]);
+    }
+    for (const stageKey of selectedStageCards) {
+      const stageObj = STAGES.find((s) => s.key === stageKey);
+      items.push(stageObj?.label || stageKey);
+    }
+    return items;
+  }, [
+    search,
+    datePreset,
+    customStartDate,
+    customEndDate,
+    operatorFilter,
+    availableOperators,
+    selectedStatusCards,
+    selectedStageCards,
+  ]);
 
   // Excel (.xlsx) Export — Filtrelenen TÜM satırları (sayfalama olmadan) 2 katmanlı başlıkla indirir
   const handleExportExcel = () => {
@@ -423,6 +480,7 @@ export default function PartiRaporuPage() {
                   <input
                     type="date"
                     value={customStartDate}
+                    max={customEndDate || undefined}
                     onChange={(e) => handleCustomStartDateChange(e.target.value)}
                     className="h-7.5 px-1.5 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground outline-none cursor-pointer"
                   />
@@ -430,6 +488,7 @@ export default function PartiRaporuPage() {
                   <input
                     type="date"
                     value={customEndDate}
+                    min={customStartDate || undefined}
                     onChange={(e) => handleCustomEndDateChange(e.target.value)}
                     className="h-7.5 px-1.5 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground outline-none cursor-pointer"
                   />
@@ -449,18 +508,6 @@ export default function PartiRaporuPage() {
                   {op.name}
                 </option>
               ))}
-            </select>
-
-            {/* Durum Filtresi */}
-            <select
-              value={statusFilter}
-              onChange={(e) => handleStatusFilterChange(e.target.value as PartiStatusFilter)}
-              className="h-7.5 px-1.5 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground outline-none cursor-pointer w-32 shrink-0"
-            >
-              <option value="ALL">Tüm Durumlar</option>
-              <option value="COMPLETED">Tamamlanan (4/4)</option>
-              <option value="IN_PROGRESS">Devam Eden / Eksik</option>
-              <option value="ANOMALY">Hatalı / Eksik Basım</option>
             </select>
 
             {/* Sıralama Seçici */}
@@ -622,6 +669,16 @@ export default function PartiRaporuPage() {
           {STAGES.map((st) => {
             const stat = stageStats.find((s) => s.key === st.key);
             const isSelected = selectedStageCards.includes(st.key);
+            const completedCount = stat?.completedCount ?? 0;
+            const inProgressCount = stat?.inProgressCount ?? 0;
+            const missingStartCount = stat?.missingStartCount ?? 0;
+            const extraCount = inProgressCount + missingStartCount;
+            const totalStageRows = completedCount + extraCount;
+
+            const detailParts = [`${completedCount} biten`];
+            if (inProgressCount > 0) detailParts.push(`${inProgressCount} açık`);
+            if (missingStartCount > 0) detailParts.push(`${missingStartCount} başlangıçsız`);
+
             return (
               <button
                 key={st.key}
@@ -634,7 +691,7 @@ export default function PartiRaporuPage() {
                     ? "ring-2 ring-foreground/70 border-foreground/60 shadow-xs"
                     : cn(st.borderColor, "hover:brightness-95 dark:hover:brightness-110")
                 )}
-                title={`${st.label} aşamasına göre filtrelemek için tıklayın (diğer kartlarla birleştirilebilir)`}
+                title={`${st.label}: ${detailParts.join(" · ")} (Toplam ${totalStageRows} satır) • Filtrelemek için tıklayın`}
               >
                 <div className="flex items-center justify-between gap-1 w-full">
                   <span className={cn("text-[9px] font-black uppercase tracking-wider truncate flex items-center gap-1", st.accentText)}>
@@ -642,7 +699,10 @@ export default function PartiRaporuPage() {
                     {st.label}
                   </span>
                   <span className="text-[9px] font-mono font-bold text-muted-foreground shrink-0">
-                    {stat?.completedCount ?? 0}
+                    {completedCount}
+                    {extraCount > 0 && (
+                      <span className="text-[8px] opacity-75">+{extraCount}</span>
+                    )}
                   </span>
                 </div>
                 <div className="mt-0.5 flex items-baseline justify-between gap-1 w-full">
@@ -791,8 +851,11 @@ export default function PartiRaporuPage() {
         isFetching={isFetching}
         search={search}
         onSearchChange={handleSearchChange}
-        statusFilter={statusFilter}
-        onStatusFilterChange={handleStatusFilterChange}
+        selectedStatusCards={selectedStatusCards}
+        selectedStageCards={selectedStageCards}
+        onToggleStatusCard={toggleStatusCard}
+        onToggleStageCard={toggleStageCard}
+        onClearCardFilters={clearCardFilters}
         sortBy={sortBy}
         onSortByChange={handleSortByChange}
         page={safePage}
@@ -813,6 +876,8 @@ export default function PartiRaporuPage() {
         onClose={() => setIsScheduleOpen(false)}
         disableEscapeClose={!!selectedRow}
         rows={visibleRows}
+        activeExternalFilters={activeExternalFilters}
+        onClearExternalFilters={clearAllFilters}
         onRowClick={setSelectedRow}
       />
 

@@ -384,11 +384,18 @@ export const getPartiReport = async (req: Request, res: Response) => {
       };
     }
 
-    const allLogs = await MesPartiLog.findAll({
-      where: whereClause,
-      order: [["record_date", "ASC"]],
-      raw: true,
-    });
+    const [allLogs, allOperatorRows] = await Promise.all([
+      MesPartiLog.findAll({
+        where: whereClause,
+        order: [["record_date", "ASC"]],
+        raw: true,
+      }),
+      MesPartiLog.findAll({
+        attributes: ["operator_id", "operator_name"],
+        group: ["operator_id", "operator_name"],
+        raw: true,
+      }),
+    ]);
 
     // (parti_no, alt_parti) bazında grupla
     const rowMap = new Map<
@@ -417,25 +424,35 @@ export const getPartiReport = async (req: Request, res: Response) => {
       if (tMs > prevMax) partyLatestMs.set(pNo, tMs);
     }
 
-    const startBound =
+    let startBound =
       startDate && String(startDate).trim()
         ? new Date(`${String(startDate).trim()}T00:00:00+03:00`).getTime()
         : null;
-    const endBound =
+    let endBound =
       endDate && String(endDate).trim()
         ? new Date(`${String(endDate).trim()}T23:59:59.999+03:00`).getTime()
         : null;
+
+    if (startBound !== null && isNaN(startBound)) startBound = null;
+    if (endBound !== null && isNaN(endBound)) endBound = null;
+    // Başlangıç > Bitiş girilirse sessizce boş dönmek yerine aralığı normalize et
+    if (startBound !== null && endBound !== null && startBound > endBound) {
+      const startStr = String(endDate).trim();
+      const endStr = String(startDate).trim();
+      startBound = new Date(`${startStr}T00:00:00+03:00`).getTime();
+      endBound = new Date(`${endStr}T23:59:59.999+03:00`).getTime();
+    }
 
     const operatorFilter =
       operator_id && String(operator_id).trim() !== "" && String(operator_id) !== "ALL"
         ? String(operator_id).trim()
         : null;
 
-    // Operatör listesi (filtre dropdown için)
+    // Operatör listesi (parti aramasından bağımsız tüm kayıtlardan üretilir; hayalet operatör hatasını önler)
     const operatorMap = new Map<string, string>();
-    for (const log of allLogs) {
-      if (log.operator_id && log.operator_name) {
-        operatorMap.set(String(log.operator_id), String(log.operator_name));
+    for (const opRow of allOperatorRows as any[]) {
+      if (opRow.operator_id && opRow.operator_name) {
+        operatorMap.set(String(opRow.operator_id), String(opRow.operator_name));
       }
     }
     const availableOperators = Array.from(operatorMap.entries())
@@ -483,6 +500,29 @@ export const getPartiReport = async (req: Request, res: Response) => {
         new Set(entry.logs.map((l) => String(l.operator_id)))
       );
 
+      // Satırın seçili tarih aralığında gerçek bir aktivitesi veya aktif işleyen aşaması var mı?
+      const nowMs = Date.now();
+      const hasActivityInRange =
+        startBound === null && endBound === null
+          ? true
+          : timestamps.some((tMs) => {
+              if (startBound !== null && tMs < startBound) return false;
+              if (endBound !== null && tMs > endBound) return false;
+              return true;
+            }) ||
+            stageList.some((st) => {
+              if (!st.startAt) return false;
+              const sStart = new Date(st.startAt).getTime();
+              const sEnd = st.endAt
+                ? new Date(st.endAt).getTime()
+                : st.status === "IN_PROGRESS"
+                  ? Math.max(sStart, nowMs)
+                  : sStart;
+              if (startBound !== null && sEnd < startBound) return false;
+              if (endBound !== null && sStart > endBound) return false;
+              return true;
+            });
+
       return {
         parti_no: entry.parti_no,
         alt_parti: entry.alt_parti,
@@ -493,20 +533,15 @@ export const getPartiReport = async (req: Request, res: Response) => {
         totalDurationSeconds,
         firstActivityAt: new Date(firstActivityMs).toISOString(),
         lastActivityAt: new Date(lastActivityMs).toISOString(),
-        _firstMs: firstActivityMs,
-        _lastMs: lastActivityMs,
+        _hasActivityInRange: hasActivityInRange,
         _partyLatestMs: partyLatestMs.get(entry.parti_no) || lastActivityMs,
         _operators: operators,
       };
     });
 
-    // Tarih aralığı filtresi (satırın ilk/son aktivitesi seçili aralıkla kesişiyorsa dahil et)
+    // Tarih aralığı filtresi (aradaki boş günlerde işlem görmemiş partileri hariç tutar)
     if (startBound !== null || endBound !== null) {
-      rows = rows.filter((r) => {
-        if (startBound !== null && r._lastMs < startBound) return false;
-        if (endBound !== null && r._firstMs > endBound) return false;
-        return true;
-      });
+      rows = rows.filter((r) => r._hasActivityInRange);
     }
 
     // Operatör filtresi
@@ -514,12 +549,12 @@ export const getPartiReport = async (req: Request, res: Response) => {
       rows = rows.filter((r) => r._operators.includes(operatorFilter));
     }
 
-    // Durum filtresi
+    // Durum filtresi (geriye dönük API uyumluluğu için; kart filtreleriyle aynı tanımı kullanır)
     const statusStr = String(status).toUpperCase();
     if (statusStr === "COMPLETED") {
       rows = rows.filter((r) => r.completedStages === 4);
     } else if (statusStr === "IN_PROGRESS") {
-      rows = rows.filter((r) => r.inProgressStages > 0 || (r.completedStages > 0 && r.completedStages < 4));
+      rows = rows.filter((r) => r.inProgressStages > 0);
     } else if (statusStr === "ANOMALY") {
       rows = rows.filter((r) => r.hasAnomaly);
     }
@@ -583,7 +618,7 @@ export const getPartiReport = async (req: Request, res: Response) => {
     });
 
     // İç yardımcı alanları temizle
-    const cleanRows = rows.map(({ _firstMs, _lastMs, _partyLatestMs, _operators, ...rest }) => rest);
+    const cleanRows = rows.map(({ _hasActivityInRange, _partyLatestMs, _operators, ...rest }) => rest);
 
     return res.status(200).json({
       summary: {

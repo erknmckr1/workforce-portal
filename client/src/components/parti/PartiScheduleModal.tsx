@@ -12,6 +12,7 @@ import {
   User,
   Sparkles,
   Palette,
+  Filter,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -38,6 +39,8 @@ interface PartiScheduleModalProps {
   onClose: () => void;
   disableEscapeClose?: boolean;
   rows: PartiReportRow[];
+  activeExternalFilters?: string[];
+  onClearExternalFilters?: () => void;
   onRowClick: (row: PartiReportRow) => void;
 }
 
@@ -49,6 +52,8 @@ export function PartiScheduleModal({
   onClose,
   disableEscapeClose = false,
   rows,
+  activeExternalFilters = [],
+  onClearExternalFilters,
   onRowClick,
 }: PartiScheduleModalProps) {
   const [viewMode, setViewMode] = useState<ScheduleViewMode>("GANTT");
@@ -361,23 +366,70 @@ export function PartiScheduleModal({
         </div>
 
         {/* ========================================================= */}
+        {/* 1.5 AKTİF DIŞ FİLTRE BİLGİ ŞERİDİ                         */}
+        {/* ========================================================= */}
+        {activeExternalFilters.length > 0 && (
+          <div className="shrink-0 px-3.5 sm:px-4 py-1.5 border-b border-indigo-500/20 bg-indigo-500/5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 font-black text-indigo-600 dark:text-indigo-400">
+                <Filter size={11} />
+                Rapor filtresi aktif:
+              </span>
+              {activeExternalFilters.map((label) => (
+                <span
+                  key={label}
+                  className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-[10px] font-bold"
+                >
+                  {label}
+                </span>
+              ))}
+              <span className="text-[10px] text-muted-foreground font-medium">
+                (Çizelge yalnızca bu filtrelere uyan {rows.length} satırı gösterir)
+              </span>
+            </div>
+            {onClearExternalFilters && (
+              <button
+                type="button"
+                onClick={onClearExternalFilters}
+                className="px-2 py-0.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-black cursor-pointer transition-colors"
+              >
+                Tüm Rapor Filtrelerini Temizle
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================= */}
         {/* 2. ANA ÇİZELGE ALANI (GANTT veya GÜNLÜK KARTLAR)          */}
         {/* ========================================================= */}
         <div className="flex-1 min-h-0 overflow-auto custom-scrollbar relative bg-background/40">
           {totalVisibleBlocks === 0 && (
             <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
               <span>
-                Seçili tarih aralığında ({rangeLabel}) görüntülenen proses hareketi yok.
+                {partyFilter.trim() && activeExternalFilters.length > 0
+                  ? `"${partyFilter.trim()}" araması için sonuç yok (ana rapordaki aktif filtreler veriyi daraltıyor olabilir).`
+                  : `Seçili tarih aralığında (${rangeLabel}) görüntülenen proses hareketi yok.`}
               </span>
-              {latestActivityDayMs !== null && (
-                <button
-                  type="button"
-                  onClick={() => setAnchorEndDayMs(latestActivityDayMs)}
-                  className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-black cursor-pointer transition-colors"
-                >
-                  Son Hareketin Olduğu Tarihe Git →
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {activeExternalFilters.length > 0 && onClearExternalFilters && (
+                  <button
+                    type="button"
+                    onClick={onClearExternalFilters}
+                    className="px-2.5 py-1 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40 text-[11px] font-black cursor-pointer transition-colors"
+                  >
+                    Rapor Filtrelerini Temizle
+                  </button>
+                )}
+                {latestActivityDayMs !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setAnchorEndDayMs(latestActivityDayMs)}
+                    className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-black cursor-pointer transition-colors"
+                  >
+                    Son Hareketin Olduğu Tarihe Git →
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
