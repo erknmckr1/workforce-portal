@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import {
   CalendarRange,
   ChevronLeft,
@@ -13,6 +13,8 @@ import {
   Sparkles,
   Palette,
   Filter,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -46,6 +48,13 @@ interface PartiScheduleModalProps {
 
 const LANE_HEIGHT_PX = 34;
 const ROW_PADDING_Y_PX = 14;
+const LEFT_COL_PX = 160;
+const MIN_TIME_ZOOM = 0.5;
+const MAX_TIME_ZOOM = 6;
+const ZOOM_STEP_FACTOR = 1.2;
+
+const clampZoom = (z: number) =>
+  Math.round(Math.min(MAX_TIME_ZOOM, Math.max(MIN_TIME_ZOOM, z)) * 100) / 100;
 
 export function PartiScheduleModal({
   open,
@@ -59,11 +68,87 @@ export function PartiScheduleModal({
   const [viewMode, setViewMode] = useState<ScheduleViewMode>("GANTT");
   const [colorMode, setColorMode] = useState<ScheduleColorMode>("PROCESS");
   const [daySpan, setDaySpan] = useState<ScheduleDaySpan>(7);
+  const [timeZoom, setTimeZoom] = useState<number>(1);
   // Pencere bitiş günü: null ise otomatik olarak bugünü (TR) baz alır
   const [anchorEndDayMs, setAnchorEndDayMs] = useState<number | null>(null);
   const [partyFilter, setPartyFilter] = useState("");
   const [hoveredBlock, setHoveredBlock] = useState<ScheduleBlock | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollAnchorRef = useRef<{ ratio: number; pointerOffsetX: number } | null>(null);
+
+  const applyTimeZoom = useCallback(
+    (nextZoomRaw: number, clientX?: number) => {
+      const container = scrollContainerRef.current;
+      const nextZoom = clampZoom(nextZoomRaw);
+
+      setTimeZoom((prevZoom) => {
+        if (nextZoom === prevZoom) return prevZoom;
+
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const timelineViewportWidth = Math.max(1, rect.width - LEFT_COL_PX);
+          const pointerOffsetX =
+            clientX !== undefined
+              ? Math.max(0, Math.min(timelineViewportWidth, clientX - rect.left - LEFT_COL_PX))
+              : timelineViewportWidth / 2;
+          const currentTimelineWidth = Math.max(1, container.scrollWidth - LEFT_COL_PX);
+          const ratio = (container.scrollLeft + pointerOffsetX) / currentTimelineWidth;
+          pendingScrollAnchorRef.current = { ratio, pointerOffsetX };
+        }
+
+        return nextZoom;
+      });
+    },
+    []
+  );
+
+  // Zoom sonrası imleç altındaki zaman noktasını koru (titreşimsiz senkron ayar)
+  useLayoutEffect(() => {
+    const anchor = pendingScrollAnchorRef.current;
+    const container = scrollContainerRef.current;
+    if (!anchor || !container) return;
+    pendingScrollAnchorRef.current = null;
+
+    const newTimelineWidth = Math.max(1, container.scrollWidth - LEFT_COL_PX);
+    const targetScrollLeft = anchor.ratio * newTimelineWidth - anchor.pointerOffsetX;
+    container.scrollLeft = Math.max(0, targetScrollLeft);
+  }, [timeZoom, daySpan]);
+
+  // Ctrl + Scroll (ve trackpad pinch) ile zaman eksenini yakınlaştır / daralt
+  useEffect(() => {
+    if (!open || viewMode !== "GANTT") return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+
+      // Trackpad pinch küçük deltaY, fare tekeri daha büyük deltaY üretir
+      const zoomFactor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setTimeZoom((prevZoom) => {
+        const nextZoom = clampZoom(prevZoom * zoomFactor);
+        if (nextZoom === prevZoom) return prevZoom;
+
+        const rect = container.getBoundingClientRect();
+        const timelineViewportWidth = Math.max(1, rect.width - LEFT_COL_PX);
+        const pointerOffsetX = Math.max(
+          0,
+          Math.min(timelineViewportWidth, e.clientX - rect.left - LEFT_COL_PX)
+        );
+        const currentTimelineWidth = Math.max(1, container.scrollWidth - LEFT_COL_PX);
+        const ratio = (container.scrollLeft + pointerOffsetX) / currentTimelineWidth;
+        pendingScrollAnchorRef.current = { ratio, pointerOffsetX };
+
+        return nextZoom;
+      });
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => container.removeEventListener("wheel", handleWheel);
+  }, [open, viewMode]);
 
   useEffect(() => {
     if (!open) return;
@@ -189,9 +274,25 @@ export function PartiScheduleModal({
       ? `${dayColumns[0].dayNumber} ${dayColumns[0].monthShort} – ${dayColumns[dayColumns.length - 1].dayNumber} ${dayColumns[dayColumns.length - 1].monthShort}`
       : "";
 
-  // Gantt kolon minimum genişliği (zoom'a göre okunabilirlik)
-  const ganttDayMinPx = daySpan === 3 ? 340 : daySpan === 7 ? 190 : 120;
+  // Gantt kolon genişliği (gün aralığı + Ctrl+Scroll saat ölçeğine göre dinamik)
+  const baseDayMinPx = daySpan === 3 ? 340 : daySpan === 7 ? 190 : 120;
+  const ganttDayMinPx = Math.max(64, Math.round(baseDayMinPx * timeZoom));
   const ganttTimelineMinWidth = daySpan * ganttDayMinPx;
+
+  // Yakınlaştırma seviyesine göre dinamik saat ölçeği (12s / 8s / 4s / 2s / 1s)
+  const hourStep =
+    ganttDayMinPx >= 1050
+      ? 1
+      : ganttDayMinPx >= 640
+      ? 2
+      : ganttDayMinPx >= 340
+      ? 4
+      : ganttDayMinPx >= 150
+      ? 8
+      : 12;
+
+  const hourTicks = Array.from({ length: 24 / hourStep }, (_, idx) => idx * hourStep);
+  const zoomPercent = Math.round(timeZoom * 100);
 
   return (
     <div className="fixed inset-0 z-60 bg-background/95 backdrop-blur-md p-2 sm:p-3.5 flex flex-col animate-in fade-in duration-150">
@@ -288,7 +389,10 @@ export function PartiScheduleModal({
                 <button
                   key={span}
                   type="button"
-                  onClick={() => setDaySpan(span)}
+                  onClick={() => {
+                    setDaySpan(span);
+                    setTimeZoom(1);
+                  }}
                   className={cn(
                     "px-2 h-6.5 rounded-md text-[11px] font-mono font-black transition-all cursor-pointer",
                     daySpan === span
@@ -300,6 +404,46 @@ export function PartiScheduleModal({
                 </button>
               ))}
             </div>
+
+            {/* Saat Ölçeği Yakınlaştırma (Ctrl + Scroll ile de çalışır) */}
+            {viewMode === "GANTT" && (
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg bg-secondary border border-border"
+                title="Saat aralığını daralt / genişlet (Ctrl + Scroll)"
+              >
+                <button
+                  type="button"
+                  onClick={() => applyTimeZoom(timeZoom / ZOOM_STEP_FACTOR)}
+                  disabled={timeZoom <= MIN_TIME_ZOOM}
+                  className="h-6.5 w-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-card/80 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  title="Saat ölçeğini daralt (Ctrl + Aşağı Kaydır)"
+                >
+                  <ZoomOut size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimeZoom(1)}
+                  className={cn(
+                    "px-1.5 h-6.5 rounded-md text-[10px] font-mono font-black transition-colors cursor-pointer min-w-10 text-center",
+                    timeZoom !== 1
+                      ? "text-indigo-600 dark:text-indigo-400 hover:bg-card/80"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Saat ölçeğini sıfırla (%100)"
+                >
+                  %{zoomPercent}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyTimeZoom(timeZoom * ZOOM_STEP_FACTOR)}
+                  disabled={timeZoom >= MAX_TIME_ZOOM}
+                  className="h-6.5 w-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-card/80 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  title="Saat ölçeğini genişlet (Ctrl + Yukarı Kaydır)"
+                >
+                  <ZoomIn size={12} />
+                </button>
+              </div>
+            )}
 
             {/* Tarih Kaydırma */}
             <div className="inline-flex items-center gap-0.5">
@@ -402,7 +546,10 @@ export function PartiScheduleModal({
         {/* ========================================================= */}
         {/* 2. ANA ÇİZELGE ALANI (GANTT veya GÜNLÜK KARTLAR)          */}
         {/* ========================================================= */}
-        <div className="flex-1 min-h-0 overflow-auto custom-scrollbar relative bg-background/40">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 min-h-0 overflow-auto custom-scrollbar relative bg-background/40"
+        >
           {totalVisibleBlocks === 0 && (
             <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-700 dark:text-amber-300">
               <span>
@@ -437,7 +584,10 @@ export function PartiScheduleModal({
             /* -------------------- GANTT GÖRÜNÜMÜ -------------------- */
             <div
               className="flex flex-col min-h-full"
-              style={{ minWidth: `${160 + ganttTimelineMinWidth}px` }}
+              style={{
+                minWidth: `${LEFT_COL_PX + ganttTimelineMinWidth}px`,
+                width: timeZoom < 1 ? `${LEFT_COL_PX + ganttTimelineMinWidth}px` : undefined,
+              }}
             >
               {/* Sticky Üst Tarih Başlığı */}
               <div className="sticky top-0 z-30 flex border-b border-border bg-card shadow-xs">
@@ -488,15 +638,26 @@ export function PartiScheduleModal({
                           </span>
                         )}
                       </div>
-                      {/* Vardiya Saat Ölçeği (00 / 08 / 16) */}
-                      <div className="grid grid-cols-3 text-[9px] font-mono font-bold text-muted-foreground/80">
-                        <div className="px-1.5 py-0.5 border-r border-dashed border-border/60">
-                          00:00
-                        </div>
-                        <div className="px-1.5 py-0.5 border-r border-dashed border-border/60">
-                          08:00
-                        </div>
-                        <div className="px-1.5 py-0.5">16:00</div>
+                      {/* Dinamik Saat Ölçeği (zoom'a göre 12s / 8s / 4s / 2s / 1s) */}
+                      <div
+                        className="grid text-[9px] font-mono font-bold text-muted-foreground/80"
+                        style={{ gridTemplateColumns: `repeat(${hourTicks.length}, minmax(0, 1fr))` }}
+                      >
+                        {hourTicks.map((hour, idx) => {
+                          const isShiftStart = hour === 8 || hour === 16;
+                          return (
+                            <div
+                              key={hour}
+                              className={cn(
+                                "px-1 py-0.5 truncate",
+                                idx < hourTicks.length - 1 && "border-r border-dashed border-border/60",
+                                isShiftStart && "text-foreground/80"
+                              )}
+                            >
+                              {`${String(hour).padStart(2, "0")}:00`}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -562,14 +723,27 @@ export function PartiScheduleModal({
                             <div
                               key={day.key}
                               className={cn(
-                                "border-r border-border/80 last:border-r-0 grid grid-cols-3",
+                                "border-r border-border/80 last:border-r-0 grid",
                                 day.isToday && "bg-indigo-500/[0.04]",
                                 day.isWeekend && "bg-muted/25"
                               )}
+                              style={{ gridTemplateColumns: `repeat(${hourTicks.length}, minmax(0, 1fr))` }}
                             >
-                              <div className="border-r border-dashed border-border/40" />
-                              <div className="border-r border-dashed border-border/40" />
-                              <div />
+                              {hourTicks.map((hour, idx) => {
+                                const nextHour = hourTicks[idx + 1];
+                                const isShiftBoundary = nextHour === 8 || nextHour === 16;
+                                return (
+                                  <div
+                                    key={hour}
+                                    className={cn(
+                                      idx < hourTicks.length - 1 &&
+                                        (isShiftBoundary
+                                          ? "border-r border-dashed border-border/70"
+                                          : "border-r border-dashed border-border/35")
+                                    )}
+                                  />
+                                );
+                              })}
                             </div>
                           ))}
                         </div>
@@ -874,7 +1048,11 @@ export function PartiScheduleModal({
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1 text-foreground">
                   <Sparkles size={11} className="text-indigo-500" />
-                  Bir barın üzerine gelerek aynı partinin 4 prosesteki yolculuğunu vurgulayabilirsiniz
+                  Bir barın üzerine gelerek aynı partiyi vurgulayabilir,{" "}
+                  <kbd className="px-1 py-0.2 rounded bg-secondary border border-border font-mono text-[9px]">
+                    Ctrl + Scroll
+                  </kbd>{" "}
+                  ile saat ölçeğini ayarlayabilirsiniz
                 </span>
                 <span className="hidden md:inline text-border">•</span>
                 {STAGES.map((st) => (
