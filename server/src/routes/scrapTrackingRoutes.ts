@@ -12,7 +12,7 @@ import {
   getSapOrderInfo,
   getScrapReasons,
 } from "../controllers/scrapTrackingController";
-import { requireAuth } from "../middlewares/authMiddleware";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
@@ -98,7 +98,7 @@ const handleMulterUpload = (req: any, res: any, next: any) => {
 };
 
 router.get("/", getScrapTrackings);
-router.get("/report", getScrapReport);
+router.get("/report", requirePermission("reports.scrap"), getScrapReport);
 router.get("/reasons", getScrapReasons);
 router.get("/order/:orderNo", getSapOrderInfo);
 router.get("/:id", getScrapTrackingById);

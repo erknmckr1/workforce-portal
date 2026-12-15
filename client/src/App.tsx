@@ -162,7 +162,7 @@ function App() {
               </Route>
             </Route>
 
-            {/* 2.7 Hurda Takibi ve Rapor Ekranı - Kendine Özgü Layout ile */}
+            {/* 2.7 Hurda Takibi - Kendine Özgü Layout ile */}
             <Route
               element={
                 <AuthLayoutWrapper>
@@ -171,7 +171,20 @@ function App() {
               }
             >
               <Route path="/hurda-takibi" element={<HurdaTakibi />} />
-              <Route path="/hurda-raporu" element={<HurdaRaporuPage />} />
+            </Route>
+
+            {/* 2.7.1 Hurda Raporu - Yetki Korumalı (reports.scrap) */}
+            <Route
+              element={
+                <AuthLayoutWrapper>
+                  <ProtectedRoute requiredPermission="reports.scrap" />
+                </AuthLayoutWrapper>
+              }
+            >
+              <Route element={<HurdaTakibiLayout />}>
+                <Route path="/hurda-raporu" element={<HurdaRaporuPage />} />
+                <Route path="/reports/hurda-raporu" element={<HurdaRaporuPage />} />
+              </Route>
             </Route>
 
             {/* 2.8 QR Etiket Oluşturucu - Bağımsız Terminal Layout ile */}

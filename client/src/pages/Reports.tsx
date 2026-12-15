@@ -1,4 +1,4 @@
-import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical, Layers } from "lucide-react";
+import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical, Layers, AlertTriangle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { hasPermission } from "@/lib/permissions";
@@ -40,6 +40,17 @@ const Reports = () => {
       color: "border-indigo-500/20 bg-indigo-500/5",
       path: "/parti-raporu",
       permission: "reports.parti_takibi",
+    },
+    {
+      id: "hurda-raporu",
+      title: "Hurda & Kalite Raporu",
+      description:
+        "Lokasyon, hurda nedeni, ayar ve tarih bazlı hurda/ramat analizi, trend grafikleri ve detaylı Excel çıktısı.",
+      icon: <AlertTriangle className="text-rose-500" size={32} />,
+      status: "Aktif",
+      color: "border-rose-500/20 bg-rose-500/5",
+      path: "/hurda-raporu",
+      permission: "reports.scrap",
     },
     {
       id: "leave-kpis",

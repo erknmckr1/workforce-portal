@@ -1,11 +1,16 @@
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AlertTriangle, BarChart3, ListFilter } from "lucide-react";
 import TerminalHeader from "./TerminalHeader";
+import { useAuthStore } from "@/store/authStore";
+import { hasPermission } from "@/lib/permissions";
 
 export default function HurdaTakibiLayout() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuthStore();
   const isReportPage = location.pathname.includes("/hurda-raporu");
+  const canAccessReport = hasPermission(user, "reports.scrap");
+  const canAccessTracking = hasPermission(user, "mes.scrap_tracking");
 
   return (
     <div className="flex flex-col h-screen w-screen min-w-full bg-background overflow-hidden relative">
@@ -15,21 +20,25 @@ export default function HurdaTakibiLayout() {
         badgeText={isReportPage ? "Analitik Rapor" : "Kayıt Terminali"}
         icon={isReportPage ? <BarChart3 size={16} /> : <AlertTriangle size={16} />}
         accentColor="rose"
-        backUrl={isReportPage ? undefined : "/mes-screens"}
-        backLabel={isReportPage ? undefined : "Üretim Ekranları"}
+        backUrl={isReportPage ? "/reports" : "/mes-screens"}
+        backLabel={isReportPage ? "Raporlar" : "Üretim Ekranları"}
         showKioskButton={false}
         customAction={
           isReportPage
-            ? {
-                label: "Hurda Listesi",
-                icon: <ListFilter size={14} />,
-                onClick: () => navigate("/hurda-takibi"),
-              }
-            : {
-                label: "Hurda Raporu",
-                icon: <BarChart3 size={14} />,
-                onClick: () => navigate("/hurda-raporu"),
-              }
+            ? canAccessTracking
+              ? {
+                  label: "Hurda Listesi",
+                  icon: <ListFilter size={14} />,
+                  onClick: () => navigate("/hurda-takibi"),
+                }
+              : undefined
+            : canAccessReport
+              ? {
+                  label: "Hurda Raporu",
+                  icon: <BarChart3 size={14} />,
+                  onClick: () => navigate("/hurda-raporu"),
+                }
+              : undefined
         }
       />
 
