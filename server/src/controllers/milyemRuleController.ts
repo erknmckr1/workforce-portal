@@ -34,7 +34,42 @@ export const seedInitialMilyemRulesIfEmpty = async (): Promise<void> => {
     await MilyemMaterialRule.destroy({ where: { materialNo: "*" } });
 
     const existingCount = await MilyemMaterialRule.count();
-    if (existingCount > 0) return;
+    if (existingCount > 0) {
+      // Eski -0,3 / +1,5 (bant=1,8) seed kayıtlarını yeni -0,3 / +2,0 (bant=2,3) üst limitine yükselt
+      // (Kullanıcı tarafından elle düzenlenmiş kayıtlara dokunmaz)
+      const seedMap = new Map(
+        INITIAL_MILYEM_MATERIAL_RULES.map((r) => [r.materialNo, r])
+      );
+      const seedRows = await MilyemMaterialRule.findAll({
+        where: {
+          createdBy: "Sistem (Seed)",
+        },
+      });
+
+      let upgradedCount = 0;
+      for (const row of seedRows) {
+        const target = seedMap.get(row.materialNo);
+        if (!target) continue;
+        const currentBand = Number((row.maxLimit - row.minLimit).toFixed(4));
+        if (
+          Math.abs(row.minLimit - target.minLimit) < 0.001 &&
+          Math.abs(currentBand - 1.8) < 0.001 &&
+          row.maxLimit !== target.maxLimit
+        ) {
+          await row.update({
+            maxLimit: target.maxLimit,
+            note: "SAP MATNR/ZMIN/ZMAX tablosu (-0,3 / +2,0 bandına güncellendi).",
+          });
+          upgradedCount++;
+        }
+      }
+      if (upgradedCount > 0) {
+        console.log(
+          `[MILYEM] ${upgradedCount} malzeme kuralının üst limiti (ZMAX) +2,0 bandına güncellendi.`
+        );
+      }
+      return;
+    }
 
     // MSSQL ignoreDuplicates seçeneğini desteklemez ve sorgu başına 2100 parametre sınırı vardır;
     // bu nedenle 50'şerli paketler halinde ekliyoruz.

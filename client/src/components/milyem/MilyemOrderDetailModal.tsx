@@ -154,9 +154,9 @@ export default function MilyemOrderDetailModal({
             {statusBanner.text}
           </span>
           <span className="opacity-90 font-mono text-[11px]">
-            {order.appliedRule
+            {order.isCustomRule
               ? `ZMIN–ZMAX: ${formatRuleSummary(order.appliedRule)}`
-              : "Kural Tanımsız"}
+              : formatRuleSummary(order.appliedRule)}
           </span>
         </div>
 

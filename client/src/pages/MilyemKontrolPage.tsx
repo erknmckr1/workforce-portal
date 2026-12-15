@@ -637,7 +637,7 @@ export default function MilyemKontrolPage() {
         label: "Uygulanan Kural",
         width: "185px",
         filterValue: (o) =>
-          o.appliedRule ? formatRuleSummary(o.appliedRule) : "Kural Tanımsız",
+          `${o.isCustomRule ? "Özel" : "Standart"} ${formatRuleSummary(o.appliedRule)}`,
         renderCell: (order) => (
           <div
             className="flex items-center min-w-0"
@@ -648,19 +648,17 @@ export default function MilyemKontrolPage() {
               onClick={() => openRuleEditorForOrder(order)}
               className={cn(
                 "px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer truncate max-w-full",
-                order.appliedRule
+                order.isCustomRule
                   ? "bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/25"
-                  : "bg-muted/60 text-muted-foreground border-dashed border-border hover:border-amber-500/50 hover:text-foreground"
+                  : "bg-secondary/70 text-muted-foreground border-border hover:border-amber-500/50 hover:text-foreground"
               )}
               title={
-                order.appliedRule
+                order.isCustomRule
                   ? "Malzeme ZMIN–ZMAX kuralını düzenle"
-                  : "Bu malzeme için DB'ye ZMIN–ZMAX kuralı ekle"
+                  : "Standart tolerans (-0,3 / +2,0) uygulanıyor · Özel ZMIN–ZMAX kuralı eklemek için tıklayın"
               }
             >
-              {order.appliedRule
-                ? formatRuleSummary(order.appliedRule)
-                : "+ Kural Ekle"}
+              {formatRuleSummary(order.appliedRule)}
             </button>
           </div>
         ),

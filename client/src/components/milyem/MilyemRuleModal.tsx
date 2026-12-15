@@ -279,7 +279,7 @@ export default function MilyemRuleModal({
                 id="rule-max"
                 type="number"
                 step="0.1"
-                placeholder="Örn: 586,5"
+                placeholder="Örn: 587,0"
                 value={maxLimit}
                 onChange={(e) => setMaxLimit(e.target.value)}
                 className="font-mono font-bold"
@@ -307,8 +307,8 @@ export default function MilyemRuleModal({
             <div>
               <div className="text-sm font-semibold">Kural Aktif</div>
               <div className="text-xs text-muted-foreground">
-                Pasif yapılırsa bu malzeme raporda &quot;Kural Tanımsız&quot;
-                olarak görünür.
+                Pasif yapılırsa bu malzeme için standart tolerans (-0,3 / +2,0)
+                uygulanır.
               </div>
             </div>
             <Switch checked={isActive} onCheckedChange={setIsActive} />

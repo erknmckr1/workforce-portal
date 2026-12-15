@@ -271,10 +271,25 @@ export function extractCaratColorFromMaterial(materialNo: string): {
   return { carat, color };
 }
 
+/**
+ * DB'de (milyem_material_rules) özel ZMIN–ZMAX kaydı olmayan malzemeler için
+ * uygulanan standart tolerans kuralı (Lab Milyem − Ayarlanan Milyem: -0,3 / +2,0).
+ */
+export const STANDARD_TOLERANCE_RULE: MilyemMaterialRule = {
+  id: "standard-tolerance",
+  materialNo: "*",
+  materialDescription: "Standart Tolerans (-0,3 / +2,0)",
+  ruleType: "DIFF",
+  minLimit: -0.3,
+  maxLimit: 2.0,
+  isActive: true,
+  updatedAt: "",
+};
+
 export function resolveRuleForMaterial(
   materialNo: string,
   rules: MilyemMaterialRule[]
-): { rule: MilyemMaterialRule | null; isCustom: boolean } {
+): { rule: MilyemMaterialRule; isCustom: boolean } {
   const normalized = materialNo.trim().toUpperCase();
   const specific = rules.find(
     (r) =>
@@ -286,7 +301,7 @@ export function resolveRuleForMaterial(
     return { rule: specific, isCustom: true };
   }
   return {
-    rule: null,
+    rule: STANDARD_TOLERANCE_RULE,
     isCustom: false,
   };
 }
@@ -472,11 +487,11 @@ export function formatGram(value: number, digits = 2): string {
 }
 
 export function formatRuleSummary(rule: MilyemMaterialRule | null): string {
-  if (!rule) return "Kural Tanımsız";
+  if (!rule) return "Standart (-0,3 / +2,0)";
   if (rule.ruleType === "ABSOLUTE") {
     return `${formatMilyem(rule.minLimit, 1)} – ${formatMilyem(rule.maxLimit, 1)} milyem`;
   }
-  return `Fark: ${formatDiff(rule.minLimit, 2)} / ${formatDiff(rule.maxLimit, 2)}`;
+  return `Standart (${formatDiff(rule.minLimit, 1)} / ${formatDiff(rule.maxLimit, 1)})`;
 }
 
 export function getColorLabel(color: string): string {
@@ -674,9 +689,9 @@ export function exportMilyemReportToExcel(
             : o.evalStatus === "NO_RULE"
               ? "Kural Tanımsız"
               : "Normal",
-    "Uygulanan Kural": o.appliedRule
-      ? formatRuleSummary(o.appliedRule)
-      : "Kural Tanımsız",
+    "Uygulanan Kural": o.isCustomRule
+      ? `Malzeme Özel — ${formatRuleSummary(o.appliedRule)}`
+      : formatRuleSummary(o.appliedRule),
     Açıklama: o.note,
     "Mail Bildirimi": o.lastMailedAt
       ? new Date(o.lastMailedAt).toLocaleString("tr-TR")
