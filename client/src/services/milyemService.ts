@@ -414,6 +414,10 @@ export function evaluateMilyemOrders(
         readingIndex: 0,
         readingTotal: 0,
         hasMultipleReadings: false,
+        isLatestReading: true,
+        isSuperseded: false,
+        hasResolvedPriorDeviation: false,
+        priorDeviationLab: null,
         note: override?.note || "",
         lastMailedAt: override?.lastMailedAt || null,
         lastAnalysisDate: null,
@@ -421,10 +425,37 @@ export function evaluateMilyemOrders(
       continue;
     }
 
-    labReadings.forEach((reading, idx) => {
+    // Ölçümleri analiz tarihine göre kronolojik sırala (aynı tarihte orijinal kayıt sırası korunur)
+    const sortedReadings = labReadings
+      .map((reading, originalIdx) => ({ reading, originalIdx }))
+      .sort((a, b) => {
+        const dateCmp = (a.reading.analysisDate || "").localeCompare(
+          b.reading.analysisDate || ""
+        );
+        return dateCmp !== 0 ? dateCmp : a.originalIdx - b.originalIdx;
+      })
+      .map((entry) => entry.reading);
+
+    const readingEvaluations = sortedReadings.map((reading) => {
       const labMilyem = reading.goldMilyem;
       const fark = labMilyem - ayarlananMilyem;
       const evalStatus = evaluateOrderStatus(labMilyem, fark, rule);
+      return { reading, labMilyem, fark, evalStatus };
+    });
+
+    const latestEval = readingEvaluations[readingEvaluations.length - 1];
+    const isLatestNormal = latestEval.evalStatus === "NORMAL";
+    const priorDeviation = readingEvaluations
+      .slice(0, -1)
+      .reverse()
+      .find((e) => e.evalStatus === "LOW" || e.evalStatus === "HIGH");
+
+    readingEvaluations.forEach(({ reading, labMilyem, fark, evalStatus }, idx) => {
+      const isLatestReading = idx === readingEvaluations.length - 1;
+      const isSuperseded =
+        !isLatestReading &&
+        isLatestNormal &&
+        (evalStatus === "LOW" || evalStatus === "HIGH");
 
       rows.push({
         rowKey: `${coois.orderNo}::${reading.id}`,
@@ -444,12 +475,21 @@ export function evaluateMilyemOrders(
         appliedRule: rule,
         isCustomRule: isCustom,
         mb51Items,
-        labReadings,
+        labReadings: sortedReadings,
         activeReading: reading,
         readingTag: reading.tag || "",
         readingIndex: idx + 1,
-        readingTotal: labReadings.length,
-        hasMultipleReadings: labReadings.length > 1,
+        readingTotal: sortedReadings.length,
+        hasMultipleReadings: sortedReadings.length > 1,
+        isLatestReading,
+        isSuperseded,
+        hasResolvedPriorDeviation: Boolean(
+          isLatestReading && isLatestNormal && priorDeviation
+        ),
+        priorDeviationLab:
+          isLatestReading && isLatestNormal && priorDeviation
+            ? priorDeviation.labMilyem
+            : null,
         note: override?.note || "",
         lastMailedAt: override?.lastMailedAt || null,
         lastAnalysisDate: reading.analysisDate || null,
@@ -679,8 +719,9 @@ export function exportMilyemReportToExcel(
       o.labMilyem !== null ? Number(o.labMilyem.toFixed(2)) : "Bekliyor",
     "Ölçüm": o.readingTag || (o.hasMultipleReadings ? `${o.readingIndex}/${o.readingTotal}` : ""),
     Fark: o.fark !== null ? Number(o.fark.toFixed(2)) : "",
-    Değerlendirme:
-      o.evalStatus === "LOW"
+    Değerlendirme: o.isSuperseded
+      ? "Giderildi (Son Ölçüm Normal)"
+      : o.evalStatus === "LOW"
         ? "Standart Altı (Kırmızı)"
         : o.evalStatus === "HIGH"
           ? "Standart Üstü (Mavi)"
@@ -688,7 +729,9 @@ export function exportMilyemReportToExcel(
             ? "Analiz Bekliyor"
             : o.evalStatus === "NO_RULE"
               ? "Kural Tanımsız"
-              : "Normal",
+              : o.hasResolvedPriorDeviation
+                ? "Normal (Önceki Sapma Giderildi)"
+                : "Normal",
     "Uygulanan Kural": o.isCustomRule
       ? `Malzeme Özel — ${formatRuleSummary(o.appliedRule)}`
       : formatRuleSummary(o.appliedRule),

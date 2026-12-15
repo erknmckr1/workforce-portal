@@ -64,8 +64,12 @@ export default function MilyemOrderDetailModal({
 
   const orderLogs = actionLogs.filter((l) => l.orderNo === order.orderNo);
 
-  const statusBanner =
-    order.evalStatus === "LOW"
+  const statusBanner = order.isSuperseded
+    ? {
+        bg: "bg-muted text-muted-foreground border border-border",
+        text: "GİDERİLDİ — Bu Siparişin Daha Yeni Ölçümü Tolerans İçinde (Normal)",
+      }
+    : order.evalStatus === "LOW"
       ? {
           bg: "bg-red-600 text-white",
           text: "STANDART ALTI (KIRMIZI) — Tekrar Numune / Kontrol Gerekli",
@@ -87,7 +91,9 @@ export default function MilyemOrderDetailModal({
               }
             : {
                 bg: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30",
-                text: "NORMAL — Milyem Tolerans Aralığında",
+                text: order.hasResolvedPriorDeviation
+                  ? "NORMAL — Son Ölçüm Tolerans Aralığında (Önceki Sapma Giderildi)"
+                  : "NORMAL — Milyem Tolerans Aralığında",
               };
 
   const handleSave = () => {

@@ -214,6 +214,9 @@ export default function MilyemKontrolPage() {
 
   // --- UI / FILTER STATE ---
   const [activeTab, setActiveTab] = useState<"report" | "rules">("report");
+  const [readingViewMode, setReadingViewMode] = useState<"latest" | "all">(
+    "latest"
+  );
   const [statusFilter, setStatusFilter] = useState<MilyemEvalStatus | "ALL">(
     "ALL"
   );
@@ -306,17 +309,21 @@ export default function MilyemKontrolPage() {
     columnFilters.lastAnalysisDate,
   ]);
 
-  // --- KPI SUMMARY (Tarih filtresine duyarlı) ---
+  // --- SİPARİŞ BAZLI GÜNCEL (SON ÖLÇÜM) SATIRLARI ---
+  const latestDateFilteredOrders = useMemo(
+    () => dateFilteredOrders.filter((o) => o.isLatestReading),
+    [dateFilteredOrders]
+  );
+
+  // --- KPI SUMMARY (Sipariş bazlı en son ölçüme göre — sıfır çelişki) ---
   const kpis = useMemo(() => {
     let normal = 0;
     let low = 0;
     let high = 0;
     let pending = 0;
     let noRule = 0;
-    const uniqueOrders = new Set<string>();
 
-    for (const o of dateFilteredOrders) {
-      uniqueOrders.add(o.orderNo);
+    for (const o of latestDateFilteredOrders) {
       if (o.evalStatus === "NORMAL") normal++;
       else if (o.evalStatus === "LOW") low++;
       else if (o.evalStatus === "HIGH") high++;
@@ -325,15 +332,15 @@ export default function MilyemKontrolPage() {
     }
 
     return {
-      total: dateFilteredOrders.length,
-      uniqueOrderCount: uniqueOrders.size,
+      totalOrders: latestDateFilteredOrders.length,
+      totalMeasurements: dateFilteredOrders.length,
       normal,
       low,
       high,
       pending,
       noRule,
     };
-  }, [dateFilteredOrders]);
+  }, [latestDateFilteredOrders, dateFilteredOrders.length]);
 
   const openRuleEditorForOrder = useCallback(
     (order: MilyemEvaluatedOrder) => {
@@ -364,14 +371,31 @@ export default function MilyemKontrolPage() {
   };
 
   // --- TABLE COLUMNS FOR REPORT SMART GRID TABLE ---
+  const viewModeOrders = useMemo(
+    () =>
+      readingViewMode === "latest"
+        ? latestDateFilteredOrders
+        : dateFilteredOrders,
+    [readingViewMode, latestDateFilteredOrders, dateFilteredOrders]
+  );
+
   const preFilteredOrders = useMemo(() => {
-    return dateFilteredOrders.filter((o) => {
-      if (statusFilter !== "ALL" && o.evalStatus !== statusFilter) return false;
+    return viewModeOrders.filter((o) => {
+      if (statusFilter !== "ALL") {
+        // Giderilmiş eski sapmalar aktif Standart Altı / Üstü filtresinde gözükmez
+        if (
+          (statusFilter === "LOW" || statusFilter === "HIGH") &&
+          o.isSuperseded
+        ) {
+          return false;
+        }
+        if (o.evalStatus !== statusFilter) return false;
+      }
       if (caratFilter !== "ALL" && o.carat !== caratFilter) return false;
       if (colorFilter !== "ALL" && o.color !== colorFilter) return false;
       return true;
     });
-  }, [dateFilteredOrders, statusFilter, caratFilter, colorFilter]);
+  }, [viewModeOrders, statusFilter, caratFilter, colorFilter]);
 
   const columns = useMemo<
     SmartGridColumn<MilyemEvaluatedOrder, MilyemColumnKey>[]
@@ -575,11 +599,13 @@ export default function MilyemKontrolPage() {
           <div
             className={cn(
               "flex items-center justify-end font-mono font-black",
-              order.evalStatus === "LOW"
-                ? "text-red-700 dark:text-red-400"
-                : order.evalStatus === "HIGH"
-                  ? "text-blue-700 dark:text-blue-400"
-                  : "text-foreground"
+              order.isSuperseded
+                ? "text-muted-foreground line-through"
+                : order.evalStatus === "LOW"
+                  ? "text-red-700 dark:text-red-400"
+                  : order.evalStatus === "HIGH"
+                    ? "text-blue-700 dark:text-blue-400"
+                    : "text-foreground"
             )}
           >
             {formatDiff(order.fark, 2)}
@@ -589,10 +615,16 @@ export default function MilyemKontrolPage() {
       {
         key: "evalStatus",
         label: "Değerlendirme",
-        width: "150px",
+        width: "165px",
         align: "center",
-        filterValue: (o) => EVAL_STATUS_LABEL[o.evalStatus],
+        filterValue: (o) =>
+          o.isSuperseded
+            ? "Giderildi"
+            : o.hasResolvedPriorDeviation
+              ? "Normal Giderildi"
+              : EVAL_STATUS_LABEL[o.evalStatus],
         sortValue: (o) => {
+          if (o.isSuperseded) return 6;
           const rank: Record<MilyemEvalStatus, number> = {
             LOW: 1,
             HIGH: 2,
@@ -603,31 +635,49 @@ export default function MilyemKontrolPage() {
           return rank[o.evalStatus];
         },
         renderCell: (order) => (
-          <div className="flex items-center justify-center">
-            {order.evalStatus === "LOW" && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-600 text-white whitespace-nowrap">
-                Standart Altı
+          <div className="flex items-center justify-center gap-1">
+            {order.isSuperseded ? (
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-muted text-muted-foreground border border-border whitespace-nowrap"
+                title="Bu siparişin daha yeni ölçümü Normal çıktığı için giderildi"
+              >
+                Giderildi
               </span>
-            )}
-            {order.evalStatus === "HIGH" && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
-                Standart Üstü
-              </span>
-            )}
-            {order.evalStatus === "PENDING_LAB" && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500/25 text-amber-800 dark:text-amber-300 whitespace-nowrap">
-                Bekliyor
-              </span>
-            )}
-            {order.evalStatus === "NO_RULE" && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-muted text-muted-foreground border border-border whitespace-nowrap">
-                Kural Tanımsız
-              </span>
-            )}
-            {order.evalStatus === "NORMAL" && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                Normal
-              </span>
+            ) : (
+              <>
+                {order.evalStatus === "LOW" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-red-600 text-white whitespace-nowrap">
+                    Standart Altı
+                  </span>
+                )}
+                {order.evalStatus === "HIGH" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
+                    Standart Üstü
+                  </span>
+                )}
+                {order.evalStatus === "PENDING_LAB" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500/25 text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                    Bekliyor
+                  </span>
+                )}
+                {order.evalStatus === "NO_RULE" && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-muted text-muted-foreground border border-border whitespace-nowrap">
+                    Kural Tanımsız
+                  </span>
+                )}
+                {order.evalStatus === "NORMAL" && (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap"
+                    title={
+                      order.hasResolvedPriorDeviation && order.priorDeviationLab !== null
+                        ? `Önceki sapmalı ölçüm (${formatMilyem(order.priorDeviationLab, 1)}) son ölçümle giderildi`
+                        : undefined
+                    }
+                  >
+                    Normal
+                  </span>
+                )}
+              </>
             )}
           </div>
         ),
@@ -679,6 +729,28 @@ export default function MilyemKontrolPage() {
                 {order.readingTag}
               </span>
             )}
+            {order.hasResolvedPriorDeviation && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[9px] font-bold leading-none shrink-0"
+                title={
+                  order.priorDeviationLab !== null
+                    ? `${order.readingTotal} ölçüm · Önceki sapmalı ölçüm (${formatMilyem(order.priorDeviationLab, 1)}) son ölçümle giderildi`
+                    : `${order.readingTotal} ölçüm · Önceki sapma giderildi`
+                }
+              >
+                {order.readingTotal} Ölçüm · Giderildi
+              </span>
+            )}
+            {!order.hasResolvedPriorDeviation &&
+              order.hasMultipleReadings &&
+              readingViewMode === "latest" && (
+                <span
+                  className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border text-[9px] font-bold leading-none shrink-0"
+                  title={`Bu sipariş için toplam ${order.readingTotal} ZLAB ölçümü var — Detay'dan inceleyin`}
+                >
+                  {order.readingTotal} Ölçüm
+                </span>
+              )}
             {order.lastMailedAt && (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 text-[9px] font-black shrink-0"
@@ -696,7 +768,12 @@ export default function MilyemKontrolPage() {
               title={order.note || undefined}
             >
               {order.note ||
-                (!order.readingTag && !order.lastMailedAt ? "—" : "")}
+                (!order.readingTag &&
+                !order.lastMailedAt &&
+                !order.hasResolvedPriorDeviation &&
+                !(order.hasMultipleReadings && readingViewMode === "latest")
+                  ? "—"
+                  : "")}
             </span>
           </div>
         ),
@@ -729,7 +806,7 @@ export default function MilyemKontrolPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [preFilteredOrders, selectedRowKeys, rules, overrides, openRuleEditorForOrder]
+    [preFilteredOrders, selectedRowKeys, rules, overrides, openRuleEditorForOrder, readingViewMode]
   );
 
   // Excel indirme ve sayaç için aynı SmartGrid filtresini kullan
@@ -1031,7 +1108,7 @@ export default function MilyemKontrolPage() {
     const targets =
       selectedRowKeys.length > 0
         ? selectedRowKeys
-        : dateFilteredOrders
+        : latestDateFilteredOrders
             .filter((o) => o.evalStatus === "LOW" || o.evalStatus === "HIGH")
             .map((o) => o.rowKey);
 
@@ -1044,7 +1121,7 @@ export default function MilyemKontrolPage() {
 
     setMailTargetRowKeys(targets);
     setMailModalOpen(true);
-  }, [selectedRowKeys, dateFilteredOrders]);
+  }, [selectedRowKeys, latestDateFilteredOrders]);
 
   const handleOpenMailForSingleOrder = (order: MilyemEvaluatedOrder) => {
     setMailTargetRowKeys([order.rowKey]);
@@ -1177,11 +1254,11 @@ export default function MilyemKontrolPage() {
   ]);
 
   const selectAllFlagged = () => {
-    const flagged = dateFilteredOrders
+    const flagged = latestDateFilteredOrders
       .filter((o) => o.evalStatus === "LOW" || o.evalStatus === "HIGH")
       .map((o) => o.rowKey);
     setSelectedRowKeys(flagged);
-    toast.info(`${flagged.length} sapmalı ölçüm satırı seçildi.`);
+    toast.info(`${flagged.length} sapmalı sipariş seçildi.`);
   };
 
   return (
@@ -1200,14 +1277,14 @@ export default function MilyemKontrolPage() {
         >
           <div className="min-w-0">
             <div className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">
-              Toplam Ölçüm
+              Toplam Sipariş
             </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span className="text-xl font-black font-mono leading-none">
-                {kpis.total}
+                {kpis.totalOrders}
               </span>
               <span className="text-[10px] text-muted-foreground truncate">
-                {kpis.uniqueOrderCount} sipariş
+                {kpis.totalMeasurements} ölçüm
               </span>
             </div>
           </div>
@@ -1352,6 +1429,37 @@ export default function MilyemKontrolPage() {
               Malzeme Kuralları ({customRules.length})
             </TabsTrigger>
           </TabsList>
+
+          {activeTab === "report" && (
+            <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setReadingViewMode("latest")}
+                className={cn(
+                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  readingViewMode === "latest"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                title="Her siparişin yalnızca en son ZLAB ölçümünü gösterir"
+              >
+                Son Ölçüm ({kpis.totalOrders})
+              </button>
+              <button
+                type="button"
+                onClick={() => setReadingViewMode("all")}
+                className={cn(
+                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  readingViewMode === "all"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                title="Tekrar ölçümler dahil tüm ZLAB satırlarını gösterir"
+              >
+                Tüm Ölçümler ({kpis.totalMeasurements})
+              </button>
+            </div>
+          )}
         </div>
 
         {/* TAB 1: REUSABLE SMART GRID TABLE */}
@@ -1361,7 +1469,11 @@ export default function MilyemKontrolPage() {
         >
           <SmartGridTable
             title="Atölye Günlük Milyem Kontrol Tablosu"
-            subtitle={`Toplam ${filteredOrders.length} / ${evaluatedOrders.length} ölçüm kaydı · Sütunları sürükleyerek sıralayabilir, başlıklardan filtreleyebilirsiniz`}
+            subtitle={
+              readingViewMode === "latest"
+                ? `Toplam ${filteredOrders.length} / ${kpis.totalOrders} sipariş (son ölçüm) · Sütunları sürükleyerek sıralayabilir, başlıklardan filtreleyebilirsiniz`
+                : `Toplam ${filteredOrders.length} / ${kpis.totalMeasurements} ölçüm kaydı (tüm geçmiş) · Sütunları sürükleyerek sıralayabilir, başlıklardan filtreleyebilirsiniz`
+            }
             icon={<FlaskConical size={16} className="text-amber-500" />}
             columns={columns}
             data={filteredOrders}
@@ -1453,6 +1565,12 @@ export default function MilyemKontrolPage() {
             onRowClick={(order) => setDetailRowKey(order.rowKey)}
             getRowClassName={(order) => {
               const isSelected = selectedRowKeys.includes(order.rowKey);
+              if (order.isSuperseded) {
+                return cn(
+                  "py-2 bg-muted/35 border-border/60 text-muted-foreground opacity-75 hover:opacity-100",
+                  isSelected && "ring-2 ring-amber-500"
+                );
+              }
               if (order.evalStatus === "LOW") {
                 return cn(
                   "py-2 bg-red-500/12 border-red-500/40 hover:border-red-500 text-foreground",

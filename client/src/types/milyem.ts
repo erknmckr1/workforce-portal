@@ -104,6 +104,14 @@ export interface MilyemEvaluatedOrder {
   readingIndex: number;
   readingTotal: number;
   hasMultipleReadings: boolean;
+  /** Bu satır ilgili siparişin en son (güncel) ölçümü mü? */
+  isLatestReading: boolean;
+  /** Önceki sapmalı ölçüm, daha yeni bir NORMAL ölçümle giderildi mi? */
+  isSuperseded: boolean;
+  /** Güncel ölçüm NORMAL ama bu siparişte daha önce sapmalı bir ölçüm var mıydı? */
+  hasResolvedPriorDeviation: boolean;
+  /** Varsa giderilen önceki sapmalı ölçümün Lab milyem değeri */
+  priorDeviationLab: number | null;
   note: string;
   lastMailedAt: string | null;
   lastAnalysisDate: string | null;
