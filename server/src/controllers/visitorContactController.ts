@@ -1,6 +1,37 @@
 import { Request, Response } from "express";
-import { VisitorContact, Operator, Section, Department, PhoneDirectory } from "../models";
+import { VisitorContact, Operator, Section, Department, JobTitle, Role, PhoneDirectory } from "../models";
 import { Op } from "sequelize";
+
+// Türkçe karakter ve boşluk içeren daha okunaklı bölüm adını tercih eder (örn. "Üretim" > "Uretim")
+const readabilityScore = (name: string): number => {
+  let score = 0;
+  if (/[çğıİöşüÇĞÖŞÜ]/.test(name)) score += 3;
+  if (/\s/.test(name)) score += 2;
+  return score;
+};
+
+const pickReadableDeptName = (existing: string, candidate: string): string => {
+  return readabilityScore(candidate) > readabilityScore(existing) ? candidate : existing;
+};
+
+// Bir bölümde aktif kayıt olup hiç varsayılan kalmadıysa ilk aktif kaydı varsayılan yapar
+const ensureDepartmentHasDefault = async (deptName: string): Promise<void> => {
+  const existingActiveDefault = await VisitorContact.findOne({
+    where: { departmentName: deptName, isActive: true, isDefault: true },
+  });
+  if (existingActiveDefault) return;
+
+  const firstActive = await VisitorContact.findOne({
+    where: { departmentName: deptName, isActive: true },
+    order: [
+      ["sortOrder", "ASC"],
+      ["fullName", "ASC"],
+    ],
+  });
+  if (firstActive) {
+    await firstActive.update({ isDefault: true });
+  }
+};
 
 /**
  * 1. Tüm Ziyaretçi İletişim Kişilerini Getir (Ayarlar Ekranı İçin)
@@ -55,6 +86,7 @@ export const getActiveContacts = async (req: Request, res: Response): Promise<Re
       order: [
         ["departmentName", "ASC"],
         ["isDefault", "DESC"],
+        ["sortOrder", "ASC"],
         ["fullName", "ASC"],
       ],
     });
@@ -110,27 +142,36 @@ export const createContact = async (req: Request, res: Response): Promise<Respon
       return res.status(400).json({ success: false, message: "Lütfen Görüşülecek Kişi Ad ve Soyadını belirtiniz." });
     }
 
-    const trimmedDept = departmentName.trim();
+    const rawDept = departmentName.trim();
     const trimmedName = fullName.trim();
+    const normDept = normalizeText(rawDept);
+    const normName = normalizeText(trimmedName);
 
-    // Aynı departmanda bu kişi zaten var mı?
-    const existing = await VisitorContact.findOne({
-      where: {
-        departmentName: trimmedDept,
-        fullName: trimmedName,
-      },
+    // Aynı bölüm farklı yazımla (örn. "Üretim" vs "Uretim") zaten tanımlıysa mevcut kanonik bölüm adına hizala
+    const allExisting = await VisitorContact.findAll({
+      attributes: ["id", "departmentName", "fullName"],
     });
+    const matchedDeptRow = allExisting.find((c) => normalizeText(c.departmentName) === normDept);
+    const trimmedDept = matchedDeptRow ? matchedDeptRow.departmentName : rawDept;
 
-    if (existing) {
+    // Aynı departmanda bu kişi zaten var mı? (normalize karşılaştırma)
+    const duplicate = allExisting.find(
+      (c) => normalizeText(c.departmentName) === normDept && normalizeText(c.fullName) === normName
+    );
+
+    if (duplicate) {
       return res.status(409).json({
         success: false,
         message: `"${trimmedName}" zaten "${trimmedDept}" bölümünde tanımlı.`,
       });
     }
 
-    // Eğer bu kişi varsayılan olarak seçildiyse veya o departmandaki ilk kişiyse
-    const countInDept = await VisitorContact.count({ where: { departmentName: trimmedDept } });
-    const shouldBeDefault = isDefault || countInDept === 0;
+    const effectiveActive = Boolean(isActive);
+    const activeCountInDept = await VisitorContact.count({
+      where: { departmentName: trimmedDept, isActive: true },
+    });
+    // Pasif kişi varsayılan olamaz; aktif ve bölümdeki ilk aktif kişiyse otomatik varsayılan olur
+    const shouldBeDefault = effectiveActive && (Boolean(isDefault) || activeCountInDept === 0);
 
     if (shouldBeDefault) {
       // O departmandaki diğer kişilerin varsayılan durumunu kaldır
@@ -147,7 +188,7 @@ export const createContact = async (req: Request, res: Response): Promise<Respon
       phoneExtension: phoneExtension?.trim() || null,
       email: email?.trim() || null,
       isDefault: shouldBeDefault,
-      isActive,
+      isActive: effectiveActive,
       sortOrder: Number(sortOrder) || 0,
     });
 
@@ -186,10 +227,50 @@ export const updateContact = async (req: Request, res: Response): Promise<Respon
       return res.status(404).json({ success: false, message: "Kayıt bulunamadı." });
     }
 
-    const targetDept = departmentName !== undefined ? departmentName.trim() : contact.departmentName;
+    const oldDept = contact.departmentName;
+    const rawTargetDept = departmentName !== undefined ? departmentName.trim() : oldDept;
+    const nextFullName = fullName !== undefined ? fullName.trim() : contact.fullName;
 
-    // Eğer isDefault true yapılıyorsa aynı departmandaki diğer kayıtların default'unu sıfırla
-    if (isDefault === true) {
+    if (!rawTargetDept) {
+      return res.status(400).json({ success: false, message: "Bölüm / Departman adı boş bırakılamaz." });
+    }
+    if (!nextFullName) {
+      return res.status(400).json({ success: false, message: "Görüşülecek kişi adı boş bırakılamaz." });
+    }
+
+    const normTargetDept = normalizeText(rawTargetDept);
+    const normNextName = normalizeText(nextFullName);
+
+    const otherContacts = await VisitorContact.findAll({
+      where: { id: { [Op.ne]: contact.id } },
+      attributes: ["id", "departmentName", "fullName"],
+    });
+
+    // Farklı bölüm seçildiyse ve aynı normalize bölüm zaten varsa mevcut kanonik ada hizala
+    const existingCanonicalDept = otherContacts.find(
+      (c) => normalizeText(c.departmentName) === normTargetDept
+    );
+    const targetDept = existingCanonicalDept ? existingCanonicalDept.departmentName : rawTargetDept;
+
+    // Mükerrer kayıt kontrolü (aynı bölüm + aynı kişi)
+    const duplicate = otherContacts.find(
+      (c) => normalizeText(c.departmentName) === normTargetDept && normalizeText(c.fullName) === normNextName
+    );
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `"${nextFullName}" zaten "${targetDept}" bölümünde tanımlı.`,
+      });
+    }
+
+    const nextActive = isActive !== undefined ? Boolean(isActive) : contact.isActive;
+    // Pasif yapılan kayıt varsayılan kalamaz
+    const nextDefault = nextActive
+      ? (isDefault !== undefined ? Boolean(isDefault) : contact.isDefault)
+      : false;
+
+    // Eğer hedef bölümde varsayılan olacaksa diğer kayıtların varsayılanını sıfırla
+    if (nextDefault) {
       await VisitorContact.update(
         { isDefault: false },
         {
@@ -203,14 +284,21 @@ export const updateContact = async (req: Request, res: Response): Promise<Respon
 
     await contact.update({
       departmentName: targetDept,
-      fullName: fullName !== undefined ? fullName.trim() : contact.fullName,
+      fullName: nextFullName,
       title: title !== undefined ? (title?.trim() || null) : contact.title,
       phoneExtension: phoneExtension !== undefined ? (phoneExtension?.trim() || null) : contact.phoneExtension,
       email: email !== undefined ? (email?.trim() || null) : contact.email,
-      isDefault: isDefault !== undefined ? isDefault : contact.isDefault,
-      isActive: isActive !== undefined ? isActive : contact.isActive,
+      isDefault: nextDefault,
+      isActive: nextActive,
       sortOrder: sortOrder !== undefined ? Number(sortOrder) : contact.sortOrder,
     });
+
+    // Eski bölüm (değiştiyse) ve hedef bölümde aktif kayıt varsa varsayılan eksikliğini otomatik tamamla
+    if (oldDept !== targetDept) {
+      await ensureDepartmentHasDefault(oldDept);
+    }
+    await ensureDepartmentHasDefault(targetDept);
+    await contact.reload();
 
     return res.status(200).json({
       success: true,
@@ -274,15 +362,9 @@ export const deleteContact = async (req: Request, res: Response): Promise<Respon
 
     await contact.destroy();
 
-    // Eğer silinen kişi varsayılan idiyse ve departmanda başka kişi kaldıysa ilk kişiyi default yap
+    // Eğer silinen kişi varsayılan idiyse ve departmanda aktif başka kişi kaldıysa ilk aktif kişiyi default yap
     if (wasDefault) {
-      const remaining = await VisitorContact.findOne({
-        where: { departmentName: dept },
-        order: [["sortOrder", "ASC"], ["fullName", "ASC"]],
-      });
-      if (remaining) {
-        await remaining.update({ isDefault: true });
-      }
+      await ensureDepartmentHasDefault(dept);
     }
 
     return res.status(200).json({
@@ -352,13 +434,15 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
       }
     }
 
-    // 3. Mevcut Operator listesi (Ad, Soyad, Bölüm)
+    // 3. Mevcut Operator listesi (Ad, Soyad, Bölüm, Unvan/Rol)
     const operators = await Operator.findAll({
       where: { is_active: 1 },
       attributes: ["id_dec", "name", "surname"],
       include: [
         { model: Section, attributes: ["id", "name"] },
         { model: Department, attributes: ["id", "name"] },
+        { model: JobTitle, attributes: ["id", "name"], required: false },
+        { model: Role, attributes: ["id", "name"], required: false },
       ],
       order: [
         ["name", "ASC"],
@@ -373,6 +457,7 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
       sectionName: string | null;
       departmentName: string | null;
       phoneExtension: string | null;
+      title: string | null;
     }> = [];
 
     const addedNormNames = new Set<string>();
@@ -381,6 +466,8 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
       const fName = `${op.name} ${op.surname}`.trim();
       const norm = normalizeText(fName);
       const phoneExt = phoneMap.get(norm) || null;
+      const roleName = op.Role?.name && op.Role.name !== "Personel" ? op.Role.name : null;
+      const jobTitle = op.JobTitle?.name || roleName || null;
       addedNormNames.add(norm);
 
       staff.push({
@@ -389,6 +476,7 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
         sectionName: op.Section?.name || null,
         departmentName: op.Department?.name || null,
         phoneExtension: phoneExt,
+        title: jobTitle,
       });
     }
 
@@ -419,14 +507,27 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
         sectionName: deptName,
         departmentName: deptName,
         phoneExtension: d.number ? d.number.trim() : null,
+        title: null,
       });
     }
 
-    // Departman isimleri listesi (Sections + PhoneDirectory Departmanları)
-    const sectionNames = new Set(sections.map((s) => s.name));
+    // Departman isimleri listesi — normalize ederek tekilleştir (örn. "Üretim" vs "Uretim" çakışmasını önle)
+    const sectionMapByNorm = new Map<string, string>();
+    const addCanonicalSection = (raw: string | null | undefined) => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return;
+      const norm = normalizeText(trimmed);
+      if (!norm) return;
+      const prev = sectionMapByNorm.get(norm);
+      sectionMapByNorm.set(norm, prev ? pickReadableDeptName(prev, trimmed) : trimmed);
+    };
+
+    for (const s of sections) {
+      addCanonicalSection(s.name);
+    }
     for (const d of directoryEntries) {
       if (d.department?.trim()) {
-        sectionNames.add(cleanPersonName(d.department.trim()));
+        addCanonicalSection(cleanPersonName(d.department.trim()));
       }
     }
 
@@ -435,7 +536,7 @@ export const getSuggestions = async (req: Request, res: Response): Promise<Respo
 
     return res.status(200).json({
       success: true,
-      sections: Array.from(sectionNames).sort((a, b) => a.localeCompare(b, "tr")),
+      sections: Array.from(sectionMapByNorm.values()).sort((a, b) => a.localeCompare(b, "tr")),
       staff,
     });
   } catch (error: unknown) {

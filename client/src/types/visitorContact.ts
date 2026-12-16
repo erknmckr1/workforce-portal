@@ -32,5 +32,6 @@ export interface VisitorSuggestionsResponse {
     sectionName?: string | null;
     departmentName?: string | null;
     phoneExtension?: string | null;
+    title?: string | null;
   }>;
 }
