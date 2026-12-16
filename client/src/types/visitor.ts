@@ -14,12 +14,19 @@ export const TRANSPORT_MODES: TransportMode[] = [
   "Taksi",
   "Motosiklet",
   "Servis",
-  "Diğer",
 ];
 
-// Bu ulaşım modlarında Araç Plakası ve Araçtaki Kişi Sayısı zorunludur
+// Bu ulaşım modlarında Araç Plakası zorunludur
 export const VEHICLE_TRANSPORT_MODES: TransportMode[] = [
   "Otomobil",
+  "Motosiklet",
+  "Servis",
+];
+
+// Bu ulaşım modlarında Araçtaki Kişi Sayısı ve ek yolcular sorulur
+export const PASSENGER_COUNT_TRANSPORT_MODES: TransportMode[] = [
+  "Otomobil",
+  "Taksi",
   "Motosiklet",
   "Servis",
 ];

@@ -152,7 +152,7 @@ export default function VisitorTrackingPage() {
       const res = await apiClient.post("/visitors", dto);
       return res.data;
     },
-    onSuccess: (data: any) => {
+    onSuccess: (data: { totalCreated?: number; fullName?: string; primaryVisitor?: { fullName?: string } }) => {
       queryClient.invalidateQueries({ queryKey: ["visitors"] });
       const count = data?.totalCreated || 1;
       toast.success(
@@ -187,7 +187,7 @@ export default function VisitorTrackingPage() {
       });
       return res.data;
     },
-    onSuccess: (data: any) => {
+    onSuccess: (data: { exitedCount?: number }) => {
       queryClient.invalidateQueries({ queryKey: ["visitors"] });
       const count = data?.exitedCount || 1;
       toast.success(
@@ -202,9 +202,9 @@ export default function VisitorTrackingPage() {
     },
   });
 
-  // Yeni Ziyaretçi Ekleme
-  const handleCreateVisitor = (dto: CreateVisitorDTO) => {
-    createMutation.mutate(dto);
+  // Yeni Ziyaretçi Ekleme (modal başarı durumunda kapanıp sıfırlanır)
+  const handleCreateVisitor = async (dto: CreateVisitorDTO) => {
+    await createMutation.mutateAsync(dto);
   };
 
   // Çıkış İşlemi
@@ -909,6 +909,7 @@ export default function VisitorTrackingPage() {
         open={isNewVisitorOpen}
         onOpenChange={setIsNewVisitorOpen}
         onSubmit={handleCreateVisitor}
+        isSubmitting={createMutation.isPending}
       />
 
       {/* MODAL: ZİYARETÇİ ÇIKIŞ İŞLEMİ */}
@@ -1021,7 +1022,7 @@ export default function VisitorTrackingPage() {
                         </div>
                         <div class="note">Lütfen kameranızla QR kodu okutarak kayıt formunu doldurunuz.</div>
                       </div>
-                      <script>window.onload = function() { window.print(); window.close(); }<\/script>
+                      <script>window.onload = function() { window.print(); window.close(); }</script>
                     </body>
                     </html>
                   `);

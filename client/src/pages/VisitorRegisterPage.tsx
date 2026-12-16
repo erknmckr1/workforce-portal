@@ -5,7 +5,8 @@ import type { IVisitorContact } from "@/types/visitorContact";
 import { PROVINCE_NAMES, getDistrictsByProvince } from "@/data/turkeyLocations";
 import { 
   TRANSPORT_MODES, 
-  VEHICLE_TRANSPORT_MODES 
+  VEHICLE_TRANSPORT_MODES,
+  PASSENGER_COUNT_TRANSPORT_MODES,
 } from "@/types/visitor";
 import type { TransportMode, CreateVisitorDTO, CompanionDTO } from "@/types/visitor";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,6 @@ import {
   Building2, 
   Phone, 
   ShieldCheck, 
-  Star, 
   CheckCircle2, 
   Users,
   ArrowRight,
@@ -39,28 +39,15 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import {
+  normalizeVisitorSearch,
+  formatLicensePlate,
+  COMMON_DEPARTMENTS,
+  COMMON_PURPOSES,
+} from "@/lib/visitorFormUtils";
 
-const COMMON_DEPARTMENTS = [
-  "Satınalma",
-  "İnsan Kaynakları",
-  "Bilgi İşlem",
-  "Muhasebe & Finans",
-  "Kalite Güvence",
-  "Üretim",
-  "Planlama & Lojistik",
-  "Teknik Bakım",
-  "Yönetim",
-];
-
-const COMMON_PURPOSES = [
-  "Toplantı / Görüşme",
-  "Mal Kabul / Teslimat",
-  "Teknik Servis / Bakım",
-  "İş Görüşmesi / Mülakat",
-  "Denetim / Kontrol",
-  "Ziyaret",
-  "Diğer",
-];
+const SELECT_TRIGGER_CLASS =
+  "w-full data-[size=default]:h-11 px-3 rounded-xl font-bold text-sm bg-background border-border/80";
 
 export default function VisitorRegisterPage() {
   // Form State
@@ -72,6 +59,7 @@ export default function VisitorRegisterPage() {
   const [visitedDepartment, setVisitedDepartment] = useState("");
   const [visitedPerson, setVisitedPerson] = useState("");
   const [personSearchQuery, setPersonSearchQuery] = useState("");
+  const [isPersonSearching, setIsPersonSearching] = useState(false);
   const [isPersonDropdownOpen, setIsPersonDropdownOpen] = useState(false);
   const personDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -97,24 +85,27 @@ export default function VisitorRegisterPage() {
     entryTime: string;
   } | null>(null);
 
-  // Click outside listener for dropdown
+  // Click/touch outside listener for dropdown (mobil ve masaüstü uyumlu)
   useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
+    function handleClickOutside(event: MouseEvent | TouchEvent) {
       if (
         personDropdownRef.current &&
         !personDropdownRef.current.contains(event.target as Node)
       ) {
         setIsPersonDropdownOpen(false);
+        setIsPersonSearching(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("touchstart", handleClickOutside);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("touchstart", handleClickOutside);
     };
   }, []);
 
   // Aktif Yetkili Kişileri ve Departmanları Getir
-  const { data: contactsData } = useQuery({
+  const { data: contactsData, isLoading: isContactsLoading } = useQuery({
     queryKey: ["visitor-contacts-active"],
     queryFn: async () => {
       const res = await apiClient.get("/visitor-contacts/active");
@@ -128,45 +119,41 @@ export default function VisitorRegisterPage() {
     staleTime: 1000 * 60 * 2,
   });
 
+  // İlk yükleme sırasında statik liste flash'ını önle; yalnızca DB boşsa fallback kullan
   const activeDepartments = useMemo(() => {
     const definedDepts = contactsData?.departments || [];
     if (definedDepts.length > 0) return definedDepts;
+    if (isContactsLoading) return [];
     return COMMON_DEPARTMENTS;
-  }, [contactsData?.departments]);
-
-  const departmentContacts = useMemo(() => {
-    if (!contactsData?.contacts || !visitedDepartment) return [];
-    return contactsData.contacts.filter(
-      (c) => c.departmentName.trim().toLowerCase() === visitedDepartment.trim().toLowerCase()
-    );
-  }, [contactsData?.contacts, visitedDepartment]);
+  }, [contactsData?.departments, isContactsLoading]);
 
   const filteredPersonSuggestions = useMemo(() => {
     const all = contactsData?.contacts || [];
-    const query = personSearchQuery.trim().toLowerCase();
+    const deptNorm = normalizeVisitorSearch(visitedDepartment);
 
-    let list = visitedDepartment.trim()
-      ? all.filter(
-          (c) => c.departmentName.trim().toLowerCase() === visitedDepartment.trim().toLowerCase()
-        )
+    const list = deptNorm
+      ? all.filter((c) => normalizeVisitorSearch(c.departmentName) === deptNorm)
       : all;
 
-    if (!query) return list;
+    // Bölüm seçilip varsayılan kişi otomatik dolduysa, kullanıcı yazmaya başlayana kadar o bölümdeki TÜM kişileri göster
+    if (!isPersonSearching || !personSearchQuery.trim()) return list;
 
+    const queryNorm = normalizeVisitorSearch(personSearchQuery);
     return list.filter(
       (c) =>
-        c.fullName.toLowerCase().includes(query) ||
-        (c.phoneExtension && c.phoneExtension.includes(query)) ||
-        (!visitedDepartment && c.departmentName.toLowerCase().includes(query))
+        normalizeVisitorSearch(c.fullName).includes(queryNorm) ||
+        (c.phoneExtension && c.phoneExtension.includes(personSearchQuery.trim())) ||
+        (!deptNorm && normalizeVisitorSearch(c.departmentName).includes(queryNorm))
     );
-  }, [contactsData?.contacts, visitedDepartment, personSearchQuery]);
+  }, [contactsData?.contacts, visitedDepartment, personSearchQuery, isPersonSearching]);
 
   // Departman seçimi
   const handleDepartmentChange = (dept: string) => {
     setVisitedDepartment(dept);
+    const deptNorm = normalizeVisitorSearch(dept);
 
     const inDept = (contactsData?.contacts || []).filter(
-      (c) => c.departmentName.trim().toLowerCase() === dept.trim().toLowerCase()
+      (c) => normalizeVisitorSearch(c.departmentName) === deptNorm
     );
 
     const defaultPerson = inDept.find((c) => c.isDefault) || inDept[0];
@@ -177,6 +164,7 @@ export default function VisitorRegisterPage() {
       setVisitedPerson("");
       setPersonSearchQuery("");
     }
+    setIsPersonSearching(false);
     setIsPersonDropdownOpen(false);
   };
 
@@ -185,12 +173,14 @@ export default function VisitorRegisterPage() {
     setVisitedPerson(contact.fullName);
     setPersonSearchQuery(contact.fullName);
     setVisitedDepartment(contact.departmentName);
+    setIsPersonSearching(false);
     setIsPersonDropdownOpen(false);
   };
 
   const handlePersonInputChange = (val: string) => {
     setPersonSearchQuery(val);
     setVisitedPerson(val);
+    setIsPersonSearching(true);
     setIsPersonDropdownOpen(true);
   };
 
@@ -208,6 +198,7 @@ export default function VisitorRegisterPage() {
 
   // Ulaşım
   const isVehicleTransport = VEHICLE_TRANSPORT_MODES.includes(transportMode);
+  const hasPassengerCount = PASSENGER_COUNT_TRANSPORT_MODES.includes(transportMode);
 
   const handlePassengerCountChange = (val: string) => {
     setVehiclePassengerCount(val);
@@ -254,11 +245,12 @@ export default function VisitorRegisterPage() {
       return;
     }
 
-    if (isVehicleTransport) {
-      if (!licensePlate.trim()) {
-        toast.error("Araçla gelen ziyaretçiler için Araç Plakası zorunludur.");
-        return;
-      }
+    if (isVehicleTransport && !licensePlate.trim()) {
+      toast.error("Araçla gelen ziyaretçiler için Araç Plakası zorunludur.");
+      return;
+    }
+
+    if (hasPassengerCount) {
       const count = parseInt(vehiclePassengerCount, 10);
       if (count > 1) {
         for (let i = 0; i < companions.length; i++) {
@@ -285,11 +277,11 @@ export default function VisitorRegisterPage() {
       originProvince,
       originDistrict,
       transportMode,
-      vehiclePassengerCount: isVehicleTransport ? parseInt(vehiclePassengerCount, 10) : undefined,
-      licensePlate: isVehicleTransport ? licensePlate.trim().toUpperCase() : undefined,
+      vehiclePassengerCount: hasPassengerCount ? parseInt(vehiclePassengerCount, 10) : undefined,
+      licensePlate: isVehicleTransport ? formatLicensePlate(licensePlate).trim() : undefined,
       source: "QR – Ziyaretçi Kaydı",
       kvkkApproved: true,
-      companions: isVehicleTransport && companions.length > 0
+      companions: hasPassengerCount && companions.length > 0
         ? companions.map((c) => ({
             fullName: c.fullName.trim(),
             phone: c.phone?.trim() || undefined,
@@ -323,6 +315,7 @@ export default function VisitorRegisterPage() {
     setVisitedDepartment("");
     setVisitedPerson("");
     setPersonSearchQuery("");
+    setIsPersonSearching(false);
     setVisitPurpose("");
     setOriginProvince("İstanbul");
     setOriginDistrict("Bahçelievler");
@@ -443,11 +436,11 @@ export default function VisitorRegisterPage() {
       </div>
 
       {/* 3. İKİ YÖNLÜ BÖLÜM VE GÖRÜŞÜLECEK KİŞİ */}
-      <div className="space-y-2 p-3 rounded-2xl bg-muted/30 border border-border/70">
+      <div className="space-y-2 p-3.5 rounded-2xl bg-muted/30 border border-border/70">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* Bölüm / Departman */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between h-4">
               <Label className="text-xs font-bold text-foreground flex items-center gap-1">
                 Görüşülecek Bölüm <span className="text-destructive font-black">*</span>
               </Label>
@@ -458,6 +451,7 @@ export default function VisitorRegisterPage() {
                     setVisitedDepartment("");
                     setVisitedPerson("");
                     setPersonSearchQuery("");
+                    setIsPersonSearching(false);
                   }}
                   className="text-[10px] text-muted-foreground hover:text-destructive font-semibold cursor-pointer"
                 >
@@ -465,50 +459,42 @@ export default function VisitorRegisterPage() {
                 </button>
               )}
             </div>
-            <Select value={visitedDepartment} onValueChange={handleDepartmentChange}>
-              <SelectTrigger className="h-11 rounded-xl font-bold text-sm bg-background border-border/80">
-                <SelectValue placeholder="Bölüm Seçiniz" />
+            <Select
+              value={visitedDepartment}
+              onValueChange={handleDepartmentChange}
+              disabled={isContactsLoading}
+            >
+              <SelectTrigger className={SELECT_TRIGGER_CLASS}>
+                <SelectValue
+                  placeholder={isContactsLoading ? "Bölümler yükleniyor..." : "Bölüm Seçiniz"}
+                />
               </SelectTrigger>
               <SelectContent className="max-h-60 rounded-xl">
-                {activeDepartments.map((dept) => {
-                  const count = (contactsData?.contacts || []).filter(
-                    (c) => c.departmentName.trim().toLowerCase() === dept.trim().toLowerCase()
-                  ).length;
-                  return (
-                    <SelectItem key={dept} value={dept} className="font-semibold text-xs">
-                      <div className="flex items-center justify-between w-full gap-2">
-                        <span>{dept}</span>
-                        {count > 0 && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground font-mono">
-                            {count} kişi
-                          </span>
-                        )}
-                      </div>
-                    </SelectItem>
-                  );
-                })}
+                {activeDepartments.map((dept) => (
+                  <SelectItem key={dept} value={dept} className="font-semibold text-xs">
+                    {dept}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
 
           {/* Görüşülecek Kişi */}
-          <div className="space-y-1 relative" ref={personDropdownRef}>
-            <div className="flex items-center justify-between">
+          <div className="space-y-1.5 relative" ref={personDropdownRef}>
+            <div className="flex items-center justify-between h-4">
               <Label className="text-xs font-bold text-foreground flex items-center gap-1">
                 Görüşülecek Kişi <span className="text-destructive font-black">*</span>
               </Label>
-              {visitedPerson && (
-                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-0.5">
-                  <ShieldCheck size={11} /> Onaylandı
-                </span>
-              )}
             </div>
             <div className="relative">
               <User className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/60 pointer-events-none" size={15} />
               <Input
                 value={personSearchQuery}
                 onChange={(e) => handlePersonInputChange(e.target.value)}
-                onFocus={() => setIsPersonDropdownOpen(true)}
+                onFocus={() => {
+                  setIsPersonSearching(false);
+                  setIsPersonDropdownOpen(true);
+                }}
                 placeholder={visitedDepartment ? `${visitedDepartment} yetkilisi...` : "İsim ile arayın..."}
                 className="h-11 pl-9 pr-8 rounded-xl font-bold text-sm bg-background border-border/80"
                 required
@@ -519,8 +505,10 @@ export default function VisitorRegisterPage() {
                   onClick={() => {
                     setPersonSearchQuery("");
                     setVisitedPerson("");
+                    setIsPersonSearching(true);
+                    setIsPersonDropdownOpen(true);
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground text-xs p-1"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground text-xs p-1 cursor-pointer"
                 >
                   ✕
                 </button>
@@ -529,95 +517,52 @@ export default function VisitorRegisterPage() {
 
             {/* Öneri Listesi */}
             {isPersonDropdownOpen && filteredPersonSuggestions.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1 bg-popover text-popover-foreground border border-border/80 rounded-xl shadow-xl z-50 overflow-hidden max-h-52 overflow-y-auto py-1">
-                <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-muted-foreground bg-muted/30 border-b border-border/40 flex items-center justify-between">
+              <div className="absolute top-full left-0 right-0 mt-1 bg-popover text-popover-foreground border border-border/80 rounded-xl shadow-xl z-50 overflow-hidden max-h-52 overflow-y-auto custom-scrollbar py-1">
+                <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-muted-foreground bg-muted/30 border-b border-border/40">
                   <span>Yetkili Personeller</span>
-                  <span className="font-mono">{filteredPersonSuggestions.length} kişi</span>
                 </div>
-                {filteredPersonSuggestions.map((contact) => (
-                  <button
-                    key={contact.id}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      handlePersonSelect(contact);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-muted/60 transition-colors flex items-center justify-between gap-2 border-b border-border/30 last:border-b-0 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className="w-6 h-6 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 text-xs font-bold">
-                        {contact.fullName.charAt(0)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-foreground truncate flex items-center gap-1.5">
-                          <span>{contact.fullName}</span>
-                          {contact.isDefault && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-extrabold">
-                              Varsayılan
-                            </span>
-                          )}
+                {filteredPersonSuggestions.map((contact) => {
+                  const isCurrent =
+                    normalizeVisitorSearch(visitedPerson) === normalizeVisitorSearch(contact.fullName);
+                  return (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      onClick={() => handlePersonSelect(contact)}
+                      className={cn(
+                        "w-full text-left px-3 py-2 transition-colors flex items-center justify-between gap-2 border-b border-border/30 last:border-b-0 cursor-pointer",
+                        isCurrent ? "bg-indigo-500/10" : "hover:bg-muted/60"
+                      )}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 text-xs font-bold">
+                          {contact.fullName.charAt(0).toLocaleUpperCase("tr-TR")}
                         </div>
-                        <div className="text-[10px] text-muted-foreground truncate">
-                          {contact.departmentName}
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-foreground truncate">
+                            {contact.fullName}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {contact.departmentName}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    {contact.phoneExtension && (
-                      <span className="text-[10px] font-mono font-bold text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
-                        Dah: {contact.phoneExtension}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                      {contact.phoneExtension && (
+                        <span className="text-[10px] font-mono font-bold text-muted-foreground bg-muted px-1.5 py-0.5 rounded shrink-0">
+                          Dah: {contact.phoneExtension}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
-
-        {/* Hızlı Seçim Butonları (Pill Buttons) */}
-        {departmentContacts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">
-              Hızlı Seçim:
-            </span>
-            {departmentContacts.map((c) => {
-              const isSelected = visitedPerson.trim().toLowerCase() === c.fullName.trim().toLowerCase();
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    setVisitedPerson(c.fullName);
-                    setPersonSearchQuery(c.fullName);
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer active:scale-95",
-                    isSelected
-                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                      : "bg-background hover:bg-muted text-foreground border-border/80"
-                  )}
-                >
-                  {c.isDefault && (
-                    <Star
-                      size={11}
-                      className={isSelected ? "text-amber-300 fill-amber-300" : "text-amber-500 fill-amber-500"}
-                    />
-                  )}
-                  <span>{c.fullName}</span>
-                  {c.phoneExtension && (
-                    <span className={cn("text-[10px] font-mono", isSelected ? "text-indigo-100" : "text-muted-foreground")}>
-                      ({c.phoneExtension})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {/* 4. Ziyaret Amacı */}
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <Label className="text-xs font-bold text-muted-foreground flex items-center gap-1">
           Ziyaret Amacı <span className="text-[10px] font-normal">(Opsiyonel)</span>
         </Label>
@@ -637,12 +582,12 @@ export default function VisitorRegisterPage() {
 
       {/* 5. Gelinen Lokasyon (İl ve İlçe) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label className="text-xs font-bold text-foreground flex items-center gap-1">
             Gelinen İl <span className="text-destructive font-black">*</span>
           </Label>
           <Select value={originProvince} onValueChange={handleProvinceChange}>
-            <SelectTrigger className="h-11 rounded-xl font-bold text-sm bg-background border-border/80">
+            <SelectTrigger className={SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder="İl Seçiniz" />
             </SelectTrigger>
             <SelectContent className="max-h-60 rounded-xl">
@@ -655,12 +600,12 @@ export default function VisitorRegisterPage() {
           </Select>
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <Label className="text-xs font-bold text-foreground flex items-center gap-1">
             Gelinen İlçe <span className="text-destructive font-black">*</span>
           </Label>
           <Select value={originDistrict} onValueChange={setOriginDistrict}>
-            <SelectTrigger className="h-11 rounded-xl font-bold text-sm bg-background border-border/80">
+            <SelectTrigger className={SELECT_TRIGGER_CLASS}>
               <SelectValue placeholder="İlçe Seçiniz" />
             </SelectTrigger>
             <SelectContent className="max-h-60 rounded-xl">
@@ -675,7 +620,7 @@ export default function VisitorRegisterPage() {
       </div>
 
       {/* 6. Ulaşım Şekli */}
-      <div className="space-y-1">
+      <div className="space-y-1.5">
         <Label className="text-xs font-bold text-foreground flex items-center gap-1">
           Ulaşım Şekli <span className="text-destructive font-black">*</span>
         </Label>
@@ -685,12 +630,14 @@ export default function VisitorRegisterPage() {
             setTransportMode(val);
             if (!VEHICLE_TRANSPORT_MODES.includes(val)) {
               setLicensePlate("");
+            }
+            if (!PASSENGER_COUNT_TRANSPORT_MODES.includes(val)) {
               setVehiclePassengerCount("1");
               setCompanions([]);
             }
           }}
         >
-          <SelectTrigger className="h-11 rounded-xl font-bold text-sm bg-background border-border/80">
+          <SelectTrigger className={SELECT_TRIGGER_CLASS}>
             <SelectValue placeholder="Ulaşım Şekli Seçiniz" />
           </SelectTrigger>
           <SelectContent className="rounded-xl">
@@ -703,29 +650,31 @@ export default function VisitorRegisterPage() {
         </Select>
       </div>
 
-      {/* 7. Araç Bilgileri (Eğer Araçlı Ulaşım İse) */}
-      {isVehicleTransport && (
+      {/* 7. Araç & Kişi Sayısı Bilgileri (Otomobil / Motosiklet / Servis + Taksi için kişi sayısı) */}
+      {hasPassengerCount && (
         <div className="p-3.5 rounded-2xl bg-indigo-500/5 border border-indigo-500/20 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs font-bold text-foreground flex items-center gap-1">
-                Araç Plakası <span className="text-destructive font-black">*</span>
-              </Label>
-              <Input
-                value={licensePlate}
-                onChange={(e) => setLicensePlate(e.target.value.toUpperCase())}
-                placeholder="Örn: 34 ABC 123"
-                className="h-11 rounded-xl font-black uppercase text-sm tracking-wider bg-background border-border/80"
-                required
-              />
-            </div>
+          <div className={cn("grid grid-cols-1 gap-3 items-start", isVehicleTransport && "sm:grid-cols-2")}>
+            {isVehicleTransport && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-foreground flex items-center gap-1">
+                  Araç Plakası <span className="text-destructive font-black">*</span>
+                </Label>
+                <Input
+                  value={licensePlate}
+                  onChange={(e) => setLicensePlate(formatLicensePlate(e.target.value))}
+                  placeholder="Örn: 34 ABC 123"
+                  className="h-11 rounded-xl font-black text-sm tracking-wider bg-background border-border/80 placeholder:font-medium placeholder:tracking-normal"
+                  required
+                />
+              </div>
+            )}
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label className="text-xs font-bold text-foreground flex items-center gap-1">
                 Araçtaki Kişi Sayısı <span className="text-destructive font-black">*</span>
               </Label>
               <Select value={vehiclePassengerCount} onValueChange={handlePassengerCountChange}>
-                <SelectTrigger className="h-11 rounded-xl font-bold text-sm bg-background border-border/80">
+                <SelectTrigger className={SELECT_TRIGGER_CLASS}>
                   <SelectValue placeholder="Kişi Sayısı" />
                 </SelectTrigger>
                 <SelectContent className="rounded-xl">
@@ -751,7 +700,7 @@ export default function VisitorRegisterPage() {
                   <Input
                     value={comp.fullName}
                     onChange={(e) => handleCompanionChange(idx, "fullName", e.target.value)}
-                    placeholder={`Yolcu ${idx + 1} Adı Soyadı`}
+                    placeholder={`${idx + 2}. Yolcu Adı Soyadı`}
                     className="h-10 text-xs font-semibold rounded-xl bg-background border-border/80"
                     required
                   />
