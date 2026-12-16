@@ -1,4 +1,4 @@
-import { ShieldCheck, Building2, GitMerge, Loader2, Search, UserRoundX, Plus, Edit2 } from "lucide-react";
+import { ShieldCheck, Building2, GitMerge, Loader2, Search, UserRoundX, Plus, Edit2, Users, History, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useState, useMemo, useEffect, memo, useCallback } from "react";
@@ -13,15 +13,20 @@ import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import apiClient from "@/lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { ApprovalHistoryModal } from "@/components/settings/ApprovalHistoryModal";
+import { ApprovalGuideModal } from "@/components/settings/ApprovalGuideModal";
 
 const CLEAR_APPROVER_VALUE = "__clear_approver__";
 
-const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled, personnel, placeholder }: {
+const normalizeTr = (text: string) => text.toLocaleLowerCase("tr-TR");
+
+const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled, personnel, placeholder, optional = false }: {
   value: string | undefined,
   onChange: (v: string) => void,
   disabled: boolean,
   personnel: Personnel[],
-  placeholder: string
+  placeholder: string,
+  optional?: boolean
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -44,15 +49,17 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
     return p ? `${p.name} ${p.surname}` : null;
   }, [localValue, personnel]);
 
+  const isMissingOrInactive = Boolean(localValue && !selectedName);
+
   // Arama sonucuna göre sadece eşleşenleri filtrele (Performans için memoize)
   const filteredApprovers = useMemo(() => {
-    if (!search.trim()) return personnel.slice(0, 50); // İlk açıldığında listeyi boğmamak için sadece 50 kişi
-    const lower = search.toLowerCase();
+    if (!search.trim()) return personnel.slice(0, 80);
+    const lower = normalizeTr(search.trim());
     return personnel.filter(p =>
-      p.name.toLowerCase().includes(lower) ||
-      p.surname.toLowerCase().includes(lower) ||
-      p.id_dec.toLowerCase().includes(lower)
-    ).slice(0, 50); // Arama sonuçlarında da performansı koru
+      normalizeTr(`${p.name} ${p.surname}`).includes(lower) ||
+      p.id_dec.toLowerCase().includes(lower) ||
+      normalizeTr(p.Role?.name || "").includes(lower)
+    ).slice(0, 80);
   }, [personnel, search]);
 
 
@@ -66,17 +73,30 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
         if (!isOpen) setSearch("");
       }}
     >
-      <SelectTrigger className={cn(
-        "h-9 w-52 rounded-lg font-bold border-border/40 bg-muted/10 transition-all gap-2 shrink-0 text-xs",
-        !localValue && "border-destructive/20 bg-destructive/5 text-destructive",
-        localValue && "border-primary/10 bg-primary/5",
-        disabled && "opacity-80"
-      )}>
+      <SelectTrigger
+        className={cn(
+          "h-9 w-52 rounded-lg font-bold border-border/40 bg-muted/10 transition-all gap-2 shrink-0 text-xs",
+          !localValue && !optional && "border-destructive/20 bg-destructive/5 text-destructive",
+          !localValue && optional && "border-border/40 bg-muted/20 text-muted-foreground",
+          isMissingOrInactive && "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+          localValue && !isMissingOrInactive && "border-primary/10 bg-primary/5",
+          disabled && "opacity-80"
+        )}
+        title={
+          isMissingOrInactive
+            ? `Atanan onaycı (#${localValue}) pasif durumda veya onaycı listesinde bulunmuyor. Lütfen güncelleyin.`
+            : undefined
+        }
+      >
         <div className="flex-1 flex items-center gap-2 overflow-hidden text-left">
           {disabled && <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />}
           <div className="truncate text-[13px]">
             {selectedName ? (
               <span className="text-foreground">{selectedName}</span>
+            ) : isMissingOrInactive ? (
+              <span className="text-amber-700 dark:text-amber-400 font-extrabold">
+                Pasif / Kayıtsız (#{localValue})
+              </span>
             ) : (
               <span className="text-muted-foreground opacity-50">{placeholder}</span>
             )}
@@ -87,7 +107,7 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
           </div>
         </div>
       </SelectTrigger>
-      <SelectContent className="rounded-2xl shadow-xl max-h-100 w-52 min-w-50">
+      <SelectContent className="rounded-2xl shadow-xl max-h-100 w-56 min-w-52">
         {/* Sabit Arama Kutusu */}
         <div className="sticky top-0 z-10 bg-popover p-2 border-b border-border/50 shadow-sm">
           <div className="relative">
@@ -104,7 +124,7 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
         </div>
 
         <div className="p-1">
-          <SelectItem value={CLEAR_APPROVER_VALUE} className="py-3 cursor-pointer rounded-xl text-destructive focus:text-destructive">
+          <SelectItem value={CLEAR_APPROVER_VALUE} className="py-2.5 cursor-pointer rounded-xl text-destructive focus:text-destructive">
             <div className="flex items-center gap-2 font-extrabold">
               <UserRoundX size={15} />
               Atamayı kaldır / Boş bırak
@@ -113,9 +133,14 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
           {/* PERFORMANS: Liste sadece dropdown açıkken render edilir, donmayı önleyen asıl hamle budur. */}
           {open && (filteredApprovers.length > 0 ? (
             filteredApprovers.map((p) => (
-              <SelectItem key={p.id_dec} value={p.id_dec} className="py-3 cursor-pointer rounded-xl hover:bg-primary/5">
-                <div className="flex flex-col text-left">
+              <SelectItem key={p.id_dec} value={p.id_dec} className="py-2.5 cursor-pointer rounded-xl hover:bg-primary/5">
+                <div className="flex flex-col text-left leading-tight">
                   <span className="font-extrabold text-foreground">{p.name} {p.surname}</span>
+                  {p.Role?.name && (
+                    <span className="text-[10px] font-semibold text-muted-foreground">
+                      {p.Role.name}
+                    </span>
+                  )}
                 </div>
               </SelectItem>
             ))
@@ -137,7 +162,6 @@ const ApproverSelect = memo(function ApproverSelect({ value, onChange, disabled,
 
 const SectionRow = memo(({ section, personnel, onAssign, onSelect, isSelected, isPending, onEdit }: {
   section: LookupSection,
-  count?: number,
   personnel: Personnel[],
   onAssign: (id: number, val: string) => void,
   onSelect: (id: number) => void,
@@ -145,6 +169,8 @@ const SectionRow = memo(({ section, personnel, onAssign, onSelect, isSelected, i
   isPending: boolean,
   onEdit: (sec: LookupSection) => void
 }) => {
+  const count = section.personnel_count ?? 0;
+
   return (
     <div
       onClick={() => onSelect(Number(section.id))}
@@ -153,15 +179,26 @@ const SectionRow = memo(({ section, personnel, onAssign, onSelect, isSelected, i
         isSelected && "bg-blue-500/5 border-blue-500/20 shadow-sm"
       )}
     >
-      <div className="flex-1 flex items-center gap-2.5">
-        <span className="text-sm font-extrabold text-foreground flex items-center gap-1.5 leading-none">
-          {section.name}
+      <div className="flex-1 flex items-center gap-2 min-w-0">
+        <span className="text-sm font-extrabold text-foreground flex items-center gap-1.5 leading-none truncate">
+          <span className="truncate">{section.name}</span>
           {!section.manager_id && (
-            <span className="flex h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" title="Atama Bekliyor"></span>
+            <span className="flex h-1.5 w-1.5 rounded-full bg-destructive animate-pulse shrink-0" title="Bölüm Müdürü Atanmamış"></span>
           )}
           {section.is_active === false && (
-            <span className="text-[9px] font-bold text-muted-foreground uppercase bg-muted/60 px-1 py-0.5 rounded leading-none">Pasif</span>
+            <span className="text-[9px] font-bold text-muted-foreground uppercase bg-muted/60 px-1 py-0.5 rounded leading-none shrink-0">Pasif</span>
           )}
+        </span>
+        <span
+          className={cn(
+            "text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 shrink-0 leading-none",
+            count > 0
+              ? "bg-muted/70 text-muted-foreground"
+              : "bg-muted/30 text-muted-foreground/50"
+          )}
+          title={`Bu bölüme bağlı ${count} aktif personel`}
+        >
+          <Users size={10} /> {count}
         </span>
         <button
           onClick={(e) => {
@@ -187,24 +224,26 @@ const SectionRow = memo(({ section, personnel, onAssign, onSelect, isSelected, i
   );
 });
 
-const DepartmentRow = memo(({ dept, sectionName, personnel, ustabasiPersonnel, onSupervisorAssign, onUstabasiAssign, isPending, onEdit }: {
+const DepartmentRow = memo(({ dept, sectionName, personnel, ustabasiPersonnel, onSupervisorAssign, onUstabasiAssign, isSupervisorPending, isUstabasiPending, onEdit }: {
   dept: LookupDepartment,
-  count?: number,
   sectionName: string,
   personnel: Personnel[],
   ustabasiPersonnel: Personnel[],
   onSupervisorAssign: (id: number, val: string) => void,
   onUstabasiAssign: (id: number, val: string) => void,
-  isPending: boolean,
+  isSupervisorPending: boolean,
+  isUstabasiPending: boolean,
   onEdit: (d: LookupDepartment) => void
 }) => {
+  const count = dept.personnel_count ?? 0;
+
   return (
     <div className="group relative flex flex-col xl:flex-row xl:items-center justify-between gap-3 px-4 py-2 min-h-13 ml-4 rounded-xl border border-border/30 bg-card/30 hover:bg-card hover:border-primary/20 transition-all ">
-      <div className="flex-1 flex items-center gap-2.5 flex-wrap">
+      <div className="flex-1 flex items-center gap-2 flex-wrap min-w-0">
         <span className="text-sm font-extrabold text-foreground flex items-center gap-1.5 leading-none">
           {dept.name}
-          {(!dept.supervisor_id || !dept.ustabasi_id) && (
-            <span className="flex h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" title="Atama Bekliyor"></span>
+          {!dept.supervisor_id && (
+            <span className="flex h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" title="Birim Yöneticisi Atanmamış"></span>
           )}
           {dept.is_active === false && (
             <span className="text-[9px] font-bold text-muted-foreground uppercase bg-muted/60 px-1 py-0.5 rounded leading-none">Pasif</span>
@@ -212,6 +251,17 @@ const DepartmentRow = memo(({ dept, sectionName, personnel, ustabasiPersonnel, o
         </span>
         <span className="text-[10px] font-bold text-blue-500 bg-blue-500/10 px-1.5 py-0.5 rounded flex items-center gap-1 shrink-0 leading-none">
           <Building2 size={11} /> {sectionName}
+        </span>
+        <span
+          className={cn(
+            "text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1 shrink-0 leading-none",
+            count > 0
+              ? "bg-muted/70 text-muted-foreground"
+              : "bg-muted/30 text-muted-foreground/50"
+          )}
+          title={`Bu birime bağlı ${count} aktif personel`}
+        >
+          <Users size={10} /> {count}
         </span>
         <button
           onClick={(e) => {
@@ -228,14 +278,15 @@ const DepartmentRow = memo(({ dept, sectionName, personnel, ustabasiPersonnel, o
         <ApproverSelect
           value={dept.ustabasi_id || undefined}
           onChange={(val: string) => onUstabasiAssign(Number(dept.id), val)}
-          disabled={isPending}
+          disabled={isUstabasiPending}
           personnel={ustabasiPersonnel}
-          placeholder="Ustabaşı..."
+          placeholder="Ustabaşı (Opsiyonel)"
+          optional
         />
         <ApproverSelect
           value={dept.supervisor_id || undefined}
           onChange={(val: string) => onSupervisorAssign(Number(dept.id), val)}
-          disabled={isPending}
+          disabled={isSupervisorPending}
           personnel={personnel}
           placeholder="Yönetici..."
         />
@@ -255,10 +306,6 @@ interface AddSectionModalProps {
 
 const AddSectionModal = memo(function AddSectionModal({ open, onOpenChange, onSubmit, isPending }: AddSectionModalProps) {
   const [name, setName] = useState("");
-
-  useEffect(() => {
-    if (open) setName("");
-  }, [open]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -304,15 +351,8 @@ interface EditSectionModalProps {
 }
 
 const EditSectionModal = memo(function EditSectionModal({ open, onOpenChange, onSubmit, isPending, section }: EditSectionModalProps) {
-  const [name, setName] = useState("");
-  const [isActive, setIsActive] = useState(true);
-
-  useEffect(() => {
-    if (open && section) {
-      setName(section.name);
-      setIsActive(section.is_active !== false);
-    }
-  }, [open, section]);
+  const [name, setName] = useState(() => section?.name || "");
+  const [isActive, setIsActive] = useState(() => (section ? section.is_active !== false : true));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -375,14 +415,7 @@ interface AddDeptModalProps {
 
 const AddDeptModal = memo(function AddDeptModal({ open, onOpenChange, onSubmit, isPending, sections, defaultSectionId }: AddDeptModalProps) {
   const [name, setName] = useState("");
-  const [sectionId, setSectionId] = useState("");
-
-  useEffect(() => {
-    if (open) {
-      setName("");
-      setSectionId(defaultSectionId ? String(defaultSectionId) : "");
-    }
-  }, [open, defaultSectionId]);
+  const [sectionId, setSectionId] = useState(() => (defaultSectionId ? String(defaultSectionId) : ""));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -447,17 +480,9 @@ interface EditDeptModalProps {
 }
 
 const EditDeptModal = memo(function EditDeptModal({ open, onOpenChange, onSubmit, isPending, dept, sections }: EditDeptModalProps) {
-  const [name, setName] = useState("");
-  const [sectionId, setSectionId] = useState("");
-  const [isActive, setIsActive] = useState(true);
-
-  useEffect(() => {
-    if (open && dept) {
-      setName(dept.name);
-      setSectionId(dept.section_id ? String(dept.section_id) : "");
-      setIsActive(dept.is_active !== false);
-    }
-  }, [open, dept]);
+  const [name, setName] = useState(() => dept?.name || "");
+  const [sectionId, setSectionId] = useState(() => (dept?.section_id ? String(dept.section_id) : ""));
+  const [isActive, setIsActive] = useState(() => (dept ? dept.is_active !== false : true));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -531,7 +556,12 @@ const EditDeptModal = memo(function EditDeptModal({ open, onOpenChange, onSubmit
 export default function Approvals() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
-  const debouncedSearchTerm = useDebounce(searchTerm, 500);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [pendingSectionId, setPendingSectionId] = useState<number | null>(null);
+  const [pendingDeptSupervisorId, setPendingDeptSupervisorId] = useState<number | null>(null);
+  const [pendingDeptUstabasiId, setPendingDeptUstabasiId] = useState<number | null>(null);
+  const debouncedSearchTerm = useDebounce(searchTerm, 300);
 
   const queryClient = useQueryClient();
   const { data: lookups, isLoading: lookupsLoading, refetch: refetchLookups } = useLookups();
@@ -542,7 +572,7 @@ export default function Approvals() {
     updateDepartmentSupervisorMutation,
     updateDepartmentUstabasiMutation,
     syncApprovalsMutation
-  } = usePersonnel(1, 200, "", true);
+  } = usePersonnel(1, 500, "", true);
 
   // Modals state
   const [isAddSectionOpen, setIsAddSectionOpen] = useState(false);
@@ -555,9 +585,10 @@ export default function Approvals() {
 
   const personnel = useMemo(() => personnelResponse?.data || [], [personnelResponse]);
 
-  const { sectionMap, sections, departments, eligibleApprovers, ustabasiApprovers } = useMemo(() => {
+  const { sectionMap, sections, departments, eligibleApprovers, ustabasiApprovers, approverSearchMap } = useMemo(() => {
     const sMap = new Map<number, string>();
     const rMap = new Map<number, string>();
+    const pSearchMap = new Map<string, string>();
     const sArray = lookups?.sections || [];
     const dArray = lookups?.departments || [];
     const rArray = lookups?.roles || [];
@@ -565,31 +596,63 @@ export default function Approvals() {
 
     sArray.forEach(s => sMap.set(Number(s.id), s.name));
     rArray.forEach(r => rMap.set(Number(r.id), r.name));
-
-    const allowedRolesRegex = /^(yönetici|müdür|admin|test)$/i;
-    const approvers = actData.filter(p => {
-      const rn = rMap.get(p.role_id) || "";
-      return allowedRolesRegex.test(rn);
+    actData.forEach(p => {
+      pSearchMap.set(String(p.id_dec), normalizeTr(`${p.name} ${p.surname} ${p.id_dec}`));
     });
-    const ustabasi = actData.filter(p => Number(p.role_id) === 9);
 
-    return { sectionMap: sMap, roleMap: rMap, sections: sArray, departments: dArray, eligibleApprovers: approvers, ustabasiApprovers: ustabasi };
+    const isUstabasiRole = (p: Personnel) => {
+      const rn = normalizeTr(p.Role?.name || rMap.get(p.role_id) || "");
+      return Number(p.role_id) === 9 || rn.includes("ustabaş") || rn.includes("ustabas");
+    };
+
+    // Backend artık RBAC 'leave.approve' yetkisine sahip tüm aktif personelleri döndürür
+    const ustabasi = actData.filter(isUstabasiRole);
+    const approvers = actData.filter(p => !isUstabasiRole(p));
+
+    return {
+      sectionMap: sMap,
+      sections: sArray,
+      departments: dArray,
+      eligibleApprovers: approvers,
+      ustabasiApprovers: ustabasi,
+      approverSearchMap: pSearchMap,
+    };
   }, [lookups, personnel]);
 
+  const matchesApproverSearch = useCallback(
+    (approverId: string | null | undefined, queryLower: string) => {
+      if (!approverId) return false;
+      const key = String(approverId);
+      const indexed = approverSearchMap.get(key);
+      if (indexed) return indexed.includes(queryLower);
+      return key.toLowerCase().includes(queryLower);
+    },
+    [approverSearchMap]
+  );
+
   const filteredSections = useMemo(() => {
-    if (!debouncedSearchTerm) return sections;
-    const lowerSearch = debouncedSearchTerm.toLowerCase();
-    return sections.filter(s => s.name.toLowerCase().includes(lowerSearch));
-  }, [sections, debouncedSearchTerm]);
+    const q = normalizeTr(debouncedSearchTerm.trim());
+    if (!q) return sections;
+    return sections.filter(
+      (s) => normalizeTr(s.name).includes(q) || matchesApproverSearch(s.manager_id, q)
+    );
+  }, [sections, debouncedSearchTerm, matchesApproverSearch]);
 
   const filteredDepartments = useMemo(() => {
-    const lowerSearch = debouncedSearchTerm.toLowerCase();
-    return departments.filter(d => {
+    const q = normalizeTr(debouncedSearchTerm.trim());
+    return departments.filter((d) => {
       const matchesSection = selectedSectionId ? Number(d.section_id) === selectedSectionId : true;
-      const matchesSearch = debouncedSearchTerm ? d.name.toLowerCase().includes(lowerSearch) : true;
-      return matchesSection && matchesSearch;
+      if (!matchesSection) return false;
+      if (!q) return true;
+      const secName = d.section_id ? sectionMap.get(Number(d.section_id)) || "" : "";
+      return (
+        normalizeTr(d.name).includes(q) ||
+        normalizeTr(secName).includes(q) ||
+        matchesApproverSearch(d.supervisor_id, q) ||
+        matchesApproverSearch(d.ustabasi_id, q)
+      );
     });
-  }, [departments, debouncedSearchTerm, selectedSectionId]);
+  }, [departments, debouncedSearchTerm, selectedSectionId, sectionMap, matchesApproverSearch]);
 
   const getSectionName = useCallback((secId: number) => sectionMap.get(secId) || "Bölüm Belirtilmemiş", [sectionMap]);
   const getDepartmentSectionName = useCallback((dept: LookupDepartment) => {
@@ -669,36 +732,66 @@ export default function Approvals() {
     }
   });
 
-  // --- ACTIONS ---
+  // --- ACTIONS (Satır bazlı yükleme kilidi) ---
   const handleSectionAssign = useCallback((id: number, manager_id: string) => {
+    setPendingSectionId(id);
     updateSectionManagerMutation.mutate({ id, manager_id }, {
-      onSuccess: async () => {
+      onSuccess: async (res) => {
         await refetchLookups();
-        toast.success(manager_id
-          ? "Bölüm yöneticisi atandı ve izin hiyerarşisi güncellendi."
-          : "Bölüm yöneticisi kaldırıldı ve izin hiyerarşisi güncellendi.");
+        toast.success(
+          res?.data?.message ||
+            (manager_id
+              ? "Bölüm yöneticisi atandı ve izin hiyerarşisi güncellendi."
+              : "Bölüm yöneticisi kaldırıldı ve izin hiyerarşisi güncellendi.")
+        );
+      },
+      onError: () => {
+        toast.error("Bölüm yöneticisi güncellenirken bir hata oluştu.");
+      },
+      onSettled: () => {
+        setPendingSectionId((curr) => (curr === id ? null : curr));
       }
     });
   }, [updateSectionManagerMutation, refetchLookups]);
 
   const handleDepartmentAssign = useCallback((id: number, supervisor_id: string) => {
+    setPendingDeptSupervisorId(id);
     updateDepartmentSupervisorMutation.mutate({ id, supervisor_id }, {
-      onSuccess: async () => {
+      onSuccess: async (res) => {
         await refetchLookups();
-        toast.success(supervisor_id
-          ? "Birim sorumlusu atandı ve izin hiyerarşisi güncellendi."
-          : "Birim sorumlusu kaldırıldı ve izin hiyerarşisi güncellendi.");
+        toast.success(
+          res?.data?.message ||
+            (supervisor_id
+              ? "Birim sorumlusu atandı ve izin hiyerarşisi güncellendi."
+              : "Birim sorumlusu kaldırıldı ve izin hiyerarşisi güncellendi.")
+        );
+      },
+      onError: () => {
+        toast.error("Birim sorumlusu güncellenirken bir hata oluştu.");
+      },
+      onSettled: () => {
+        setPendingDeptSupervisorId((curr) => (curr === id ? null : curr));
       }
     });
   }, [updateDepartmentSupervisorMutation, refetchLookups]);
 
   const handleDepartmentUstabasiAssign = useCallback((id: number, ustabasi_id: string) => {
+    setPendingDeptUstabasiId(id);
     updateDepartmentUstabasiMutation.mutate({ id, ustabasi_id }, {
-      onSuccess: async () => {
+      onSuccess: async (res) => {
         await refetchLookups();
-        toast.success(ustabasi_id
-          ? "Birim ustabaşısı atandı."
-          : "Birim ustabaşısı kaldırıldı.");
+        toast.success(
+          res?.data?.message ||
+            (ustabasi_id
+              ? "Birim ustabaşısı atandı."
+              : "Birim ustabaşısı kaldırıldı.")
+        );
+      },
+      onError: () => {
+        toast.error("Birim ustabaşısı güncellenirken bir hata oluştu.");
+      },
+      onSettled: () => {
+        setPendingDeptUstabasiId((curr) => (curr === id ? null : curr));
       }
     });
   }, [updateDepartmentUstabasiMutation, refetchLookups]);
@@ -743,37 +836,63 @@ export default function Approvals() {
   }
 
   return (
-    <div className="space-y-6 ">
-      <div className="mb-8 border-b border-border/50 pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h3 className="text-3xl font-black text-foreground flex items-center gap-3">
-            <ShieldCheck className="text-primary" size={32} />
-            Onay Hiyerarşisi & Organizasyon Yapısı
-          </h3>
-          <p className="text-muted-foreground font-medium mt-2 text-sm max-w-xl">
-            Sistem genelinde Bölüm (Section) ve Birim (Part) tanımlarını oluşturun, düzenleyin ve bunların yetkili sorumlularını atayın.
-          </p>
+    <div className="space-y-5">
+      <div className="border-b border-border/60 pb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
+            <ShieldCheck size={20} />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-lg sm:text-xl font-black tracking-tight text-foreground leading-tight">
+              Onay Hiyerarşisi & Organizasyon Yapısı
+            </h3>
+            <p className="text-xs text-muted-foreground font-medium mt-0.5 truncate">
+              Bölüm ve birim tanımlarını yönetin, yetkili onay sorumlularını atayın.
+            </p>
+          </div>
         </div>
-        <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto mt-4 sm:mt-0">
-          <div className="relative w-full sm:w-64 xl:w-80">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />
+
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+          <div className="relative flex-1 sm:flex-none sm:w-56 xl:w-64">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" size={14} />
             <DebouncedSearchInput
               value={searchTerm}
               onChange={setSearchTerm}
-              placeholder="Bölüm, Birim veya Kişi Ara..."
-              className="pl-10 h-12 rounded-xl border-border/50 bg-muted/20 focus-visible:ring-primary/50 text-foreground transition-all"
+              placeholder="Bölüm, birim veya kişi ara..."
+              className="pl-8.5 h-9 rounded-xl border-border/60 bg-muted/30 focus-visible:ring-primary/40 text-xs font-semibold text-foreground transition-all"
             />
           </div>
           <Button
             variant="outline"
+            size="sm"
+            onClick={() => setIsHistoryOpen(true)}
+            className="h-9 px-3 rounded-xl text-xs font-bold border-border/60 bg-card hover:bg-muted/50 text-foreground transition-all shrink-0 gap-1.5"
+            title="Onay hiyerarşisi son değişiklik geçmişi"
+          >
+            <History size={14} className="text-muted-foreground" />
+            <span>Geçmiş</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setIsGuideOpen(true)}
+            className="h-9 w-9 rounded-xl border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 transition-all shrink-0"
+            title="Onay Hiyerarşisi Nasıl Çalışır?"
+            aria-label="Onay Hiyerarşisi Nasıl Çalışır?"
+          >
+            <AlertCircle size={16} />
+          </Button>
+          <Button
+            size="sm"
             onClick={() => syncApprovalsMutation.mutate(undefined, {
-              onSuccess: () => toast.success("Tüm Yetkiler Başarıyla Senkronize Edildi!")
+              onSuccess: (res) =>
+                toast.success(res?.data?.message || "Tüm Yetkiler Başarıyla Senkronize Edildi!")
             })}
             disabled={syncApprovalsMutation.isPending}
-            className="w-full sm:w-auto h-12 rounded-[1rem] font-bold border-primary/20 bg-primary/5 text-primary hover:bg-primary/10 transition-all shrink-0"
+            className="h-9 px-3.5 rounded-xl text-xs font-bold transition-all shrink-0 gap-1.5"
           >
-            {syncApprovalsMutation.isPending ? <Loader2 size={18} className="mr-2 animate-spin" /> : <ShieldCheck size={18} className="mr-2" />}
-            Tüm Yetkileri Senkronize Et
+            {syncApprovalsMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+            <span>Yetkileri Senkronize Et</span>
           </Button>
         </div>
       </div>
@@ -800,7 +919,7 @@ export default function Approvals() {
             </Button>
           </div>
 
-          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+          <div className="space-y-2 max-h-150 overflow-y-auto pr-2 custom-scrollbar">
             {filteredSections.map((section) => (
               <SectionRow
                 key={section.id}
@@ -809,7 +928,7 @@ export default function Approvals() {
                 onAssign={handleSectionAssign}
                 onSelect={handleSectionFilter}
                 isSelected={selectedSectionId === Number(section.id)}
-                isPending={updateSectionManagerMutation.isPending}
+                isPending={pendingSectionId === Number(section.id)}
                 onEdit={handleOpenEditSection}
               />
             ))}
@@ -851,7 +970,7 @@ export default function Approvals() {
             </div>
           </div>
 
-          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
+          <div className="space-y-2 max-h-150 overflow-y-auto pr-2 custom-scrollbar">
             {filteredDepartments.map((dept) => (
               <DepartmentRow
                 key={dept.id}
@@ -861,7 +980,8 @@ export default function Approvals() {
                 ustabasiPersonnel={ustabasiApprovers}
                 onSupervisorAssign={handleDepartmentAssign}
                 onUstabasiAssign={handleDepartmentUstabasiAssign}
-                isPending={updateDepartmentSupervisorMutation.isPending || updateDepartmentUstabasiMutation.isPending}
+                isSupervisorPending={pendingDeptSupervisorId === Number(dept.id)}
+                isUstabasiPending={pendingDeptUstabasiId === Number(dept.id)}
                 onEdit={handleOpenEditDept}
               />
             ))}
@@ -871,6 +991,7 @@ export default function Approvals() {
 
       {/* --- MODALS --- */}
       <AddSectionModal
+        key={isAddSectionOpen ? "add-sec-open" : "add-sec-closed"}
         open={isAddSectionOpen}
         onOpenChange={setIsAddSectionOpen}
         onSubmit={handleAddSectionSubmit}
@@ -878,6 +999,7 @@ export default function Approvals() {
       />
 
       <EditSectionModal
+        key={isEditSectionOpen && editingSection ? `edit-sec-${editingSection.id}` : "edit-sec-closed"}
         open={isEditSectionOpen}
         onOpenChange={setIsEditSectionOpen}
         onSubmit={handleEditSectionSubmit}
@@ -886,6 +1008,7 @@ export default function Approvals() {
       />
 
       <AddDeptModal
+        key={isAddDeptOpen ? `add-dept-open-${selectedSectionId ?? "none"}` : "add-dept-closed"}
         open={isAddDeptOpen}
         onOpenChange={setIsAddDeptOpen}
         onSubmit={handleAddDeptSubmit}
@@ -895,12 +1018,23 @@ export default function Approvals() {
       />
 
       <EditDeptModal
+        key={isEditDeptOpen && editingDept ? `edit-dept-${editingDept.id}` : "edit-dept-closed"}
         open={isEditDeptOpen}
         onOpenChange={setIsEditDeptOpen}
         onSubmit={handleEditDeptSubmit}
         isPending={updateDepartmentMutation.isPending}
         dept={editingDept}
         sections={sections}
+      />
+
+      <ApprovalHistoryModal
+        open={isHistoryOpen}
+        onOpenChange={setIsHistoryOpen}
+      />
+
+      <ApprovalGuideModal
+        open={isGuideOpen}
+        onOpenChange={setIsGuideOpen}
       />
     </div>
   );

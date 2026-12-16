@@ -9,12 +9,14 @@ export interface LookupItem {
 
 export interface LookupSection extends LookupItem {
   manager_id?: string | null;
+  personnel_count?: number;
 }
 
 export interface LookupDepartment extends LookupItem {
   section_id?: number | string | null;
   ustabasi_id?: string | null;
   supervisor_id?: string | null;
+  personnel_count?: number;
 }
 
 export interface Lookups {
@@ -31,7 +33,7 @@ export const useLookups = () => {
       const resp = await apiClient.get("/personnel/lookups");
       return resp.data;
     },
-    staleTime: Infinity, // Lookups rarely change
-    gcTime: 1000 * 60 * 60 * 24, // Keep in cache for 24 hours
+    staleTime: 1000 * 60 * 2, // 2 dakika (personel sayıları güncel kalsın)
+    gcTime: 1000 * 60 * 30,
   });
 };

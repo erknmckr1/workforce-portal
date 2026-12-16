@@ -14,7 +14,61 @@ import { Op, fn } from "sequelize";
 import sequelize from "../config/database";
 import { sendLeaveApprovalEmailAndLog } from "../services/leaveEmailNotificationService";
 import { writeAuditLog } from "../services/auditService";
+import { getEffectiveUserAccess } from "../services/rbacService";
 import jwt from "jsonwebtoken";
+
+interface LeaveAccessFlags {
+  isAdmin: boolean;
+  canViewAllLeaves: boolean;
+  canManageInfirmary: boolean;
+  canApproveForOthers: boolean;
+  canBroadLeaveAccess: boolean;
+  canViewSecurityExits: boolean;
+  isSecurityOnlyUser: boolean;
+}
+
+const EMPTY_LEAVE_ACCESS: LeaveAccessFlags = {
+  isAdmin: false,
+  canViewAllLeaves: false,
+  canManageInfirmary: false,
+  canApproveForOthers: false,
+  canBroadLeaveAccess: false,
+  canViewSecurityExits: false,
+  isSecurityOnlyUser: false,
+};
+
+// Giriş yapmış kullanıcının güncel RBAC yetkilerini (30sn cache'li) izin akışı bayraklarına dönüştürür
+const getLeaveAccessFlags = async (req: Request): Promise<LeaveAccessFlags> => {
+  const loggedUser = (req as any).user;
+  if (!loggedUser?.id_dec) return EMPTY_LEAVE_ACCESS;
+
+  const access = await getEffectiveUserAccess(String(loggedUser.id_dec));
+  if (!access) return EMPTY_LEAVE_ACCESS;
+
+  const perms = new Set(access.permissions);
+  const isAdmin = access.isAdmin;
+  const canViewAllLeaves = isAdmin || perms.has("leave.view_all");
+  const canManageInfirmary = isAdmin || perms.has("infirmary.manage");
+  const canApproveLeave = isAdmin || perms.has("leave.approve");
+  const canViewSecurityExits = isAdmin || perms.has("security.exits");
+
+  // Başkası adına onay/red: Admin veya (Tüm İzinleri Görme + İzin Onaylama) yetkisine sahip roller (İK vb.)
+  // Revir (infirmary.manage) başkası adına onay veremez.
+  const canApproveForOthers = isAdmin || (canViewAllLeaves && canApproveLeave);
+  const canBroadLeaveAccess = isAdmin || canViewAllLeaves || canManageInfirmary;
+  const isSecurityOnlyUser =
+    canViewSecurityExits && !canBroadLeaveAccess && !canApproveLeave;
+
+  return {
+    isAdmin,
+    canViewAllLeaves,
+    canManageInfirmary,
+    canApproveForOthers,
+    canBroadLeaveAccess,
+    canViewSecurityExits,
+    isSecurityOnlyUser,
+  };
+};
 
 interface EmailActionPayload {
   leave_id: number;
@@ -183,10 +237,8 @@ export const createLeave = async (
     const auth1 = targetUser.auth1;
     const auth2 = targetUser.auth2;
 
-    const isAuthorizedForAutoApprove =
-      loggedUser?.role_id === 7 ||
-      loggedUser?.role_id === 4 ||
-      loggedUser?.role_id === 5; // Admin, İK, Revir
+    const access = await getLeaveAccessFlags(req);
+    const isAuthorizedForAutoApprove = access.canBroadLeaveAccess; // Admin, İK (leave.view_all) veya Revir (infirmary.manage)
     const shouldAutoApprove =
       (req.body.status === "Approved" || req.body.is_revir === true) &&
       isAuthorizedForAutoApprove;
@@ -350,15 +402,19 @@ export const getLeaves = async (req: Request, res: Response): Promise<any> => {
       is_security,
     } = req.query;
     const offset = (Number(page) - 1) * Number(limit);
-    // BİLET KONTROLÜNDEN GEÇEN SİTE KULLANICISININ KİMLİĞİ BURADA
+    // BİLET KONTROLÜNDEN GEÇEN SİTE KULLANICISININ KİMLİĞİ VE RBAC YETKİLERİ
     const loggedUser = (req as any).user;
-    const roleId = loggedUser?.role_id;
     const userId = loggedUser?.id_dec;
+    const access = await getLeaveAccessFlags(req);
 
     let where: any = {};
     const isHistory = req.query.is_history === "true";
     const queryUserId = (req.query.user_id || req.query.personnel_id) as string;
     const queryApproverId = req.query.approver_id as string;
+    const isSecurityView =
+      Boolean(loggedUser) &&
+      ((is_security === "true" && access.canViewSecurityExits) ||
+        (access.isSecurityOnlyUser && queryUserId !== userId));
 
     // 0. KİOSK/IFRAME SENARYOSU (Giriş Yapmamış Kullanıcı)
     if (!loggedUser) {
@@ -392,8 +448,8 @@ export const getLeaves = async (req: Request, res: Response): Promise<any> => {
         }
       }
     }
-    // GÜVENLİK ÖNCELİKLİ GÖRÜNÜM: (is_security bayrağı gelmişse veya rolü güvenlikse)
-    else if (is_security === "true" || roleId === 6) {
+    // GÜVENLİK ÖNCELİKLİ GÖRÜNÜM: (is_security bayrağı ve security.exits yetkisi veya salt güvenlik kullanıcısı)
+    else if (isSecurityView) {
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
       const todayEnd = new Date();
@@ -408,15 +464,15 @@ export const getLeaves = async (req: Request, res: Response): Promise<any> => {
         },
       ];
     }
-    // 1. Senaryo (Admin-7, İK-4, Revir-5) => Geniş Erişim Yetkisi
-    else if (roleId === 7 || roleId === 4 || roleId === 5) {
+    // 1. Senaryo (Admin, leave.view_all veya infirmary.manage) => Geniş Erişim Yetkisi
+    else if (access.canBroadLeaveAccess) {
       if (queryUserId) {
         where.user_id = queryUserId;
       }
 
       if (status_id) {
         where.leave_status_id = status_id;
-      } else if (approver_id) {
+      } else if (approver_id && access.canApproveForOthers) {
         if (isHistory) {
           where.leave_status_id = { [Op.in]: [3, 4, 5] };
         } else {
@@ -518,18 +574,18 @@ export const getLeaves = async (req: Request, res: Response): Promise<any> => {
       ],
       order: [["created_at", "DESC"]],
       limit:
-        (is_security === "true" || roleId === 6) && !req.query.limit
+        isSecurityView && !req.query.limit
           ? undefined
           : Number(limit),
       offset:
-        (is_security === "true" || roleId === 6) && !req.query.limit
+        isSecurityView && !req.query.limit
           ? undefined
           : offset,
       distinct: true,
     });
 
     const currentLimit =
-      (is_security === "true" || roleId === 6) && !req.query.limit
+      isSecurityView && !req.query.limit
         ? undefined
         : Number(limit);
     const totalPages = currentLimit ? Math.ceil(count / currentLimit) : 1;
@@ -555,9 +611,9 @@ export const getLeaveActivity = async (req: Request, res: Response): Promise<Res
     }
 
     const loggedUser = req.user;
-    const roleId = loggedUser?.role_id;
     const userId = loggedUser?.id_dec;
-    const hasBroadAccess = roleId === 7 || roleId === 4 || roleId === 5;
+    const access = await getLeaveAccessFlags(req);
+    const hasBroadAccess = access.canBroadLeaveAccess;
     const canView =
       hasBroadAccess ||
       leave.getDataValue("user_id") === userId ||
@@ -601,7 +657,7 @@ export const getLeaveActivity = async (req: Request, res: Response): Promise<Res
 
     const data = activity.map((item) => {
       const activityItem = item.toJSON() as any;
-      if (roleId !== 7) {
+      if (!access.isAdmin) {
         activityItem.recipient_address = null;
         activityItem.error_message = null;
         if (activityItem.Recipient) {
@@ -637,16 +693,15 @@ export const approveLeave = async (
     let newStatus = 0;
     let actionEnum = "";
 
-    // KİOSK VEYA PANEL KONTROLÜ
-    const loggedUser = (req as any).user;
-    const loggedRole = loggedUser?.role_id;
-    const isAdmin = loggedRole === 7 || loggedRole === 4;
+    // KİOSK VEYA PANEL KONTROLÜ (Başkası adına onay: yalnızca Admin veya leave.view_all + leave.approve; Revir onaylayamaz)
+    const access = await getLeaveAccessFlags(req);
+    const canApproveForOthers = access.canApproveForOthers;
 
     const currentStatus = leave.getDataValue("leave_status_id") as number;
 
     if (currentStatus === 1) {
-      // ADMIN değilse onaycı kontrolü yap
-      if (!isAdmin && leave.getDataValue("auth1_user_id") !== approver_id) {
+      // Başkası adına onay yetkisi yoksa onaycı kontrolü yap
+      if (!canApproveForOthers && leave.getDataValue("auth1_user_id") !== approver_id) {
         await transaction.rollback();
         return res.status(403).json({
           message: "Bu izni onaylama yetkiniz yok (1. Onaycı değilsiniz).",
@@ -663,8 +718,8 @@ export const approveLeave = async (
       newStatus = hasValidAuth2 ? 2 : 3;
       actionEnum = newStatus === 3 ? "APPROVED" : "APPROVED_STEP1";
     } else if (currentStatus === 2) {
-      // ADMIN değilse onaycı kontrolü yap
-      if (!isAdmin && leave.getDataValue("auth2_user_id") !== approver_id) {
+      // Başkası adına onay yetkisi yoksa onaycı kontrolü yap
+      if (!canApproveForOthers && leave.getDataValue("auth2_user_id") !== approver_id) {
         await transaction.rollback();
         return res.status(403).json({
           message: "Bu izni onaylama yetkiniz yok (2. Onaycı değilsiniz).",
@@ -789,11 +844,12 @@ export const rejectLeave = async (
       });
     }
 
-    const loggedUser = (req as any).user;
-    const isAdmin = loggedUser?.role_id === 7 || loggedUser?.role_id === 4;
+    // Başkası adına red: yalnızca Admin veya leave.view_all + leave.approve; Revir reddedemez
+    const access = await getLeaveAccessFlags(req);
+    const canApproveForOthers = access.canApproveForOthers;
 
     if (
-      !isAdmin &&
+      !canApproveForOthers &&
       currentStatus === 1 &&
       leave.getDataValue("auth1_user_id") !== approver_id
     ) {
@@ -804,7 +860,7 @@ export const rejectLeave = async (
     }
 
     if (
-      !isAdmin &&
+      !canApproveForOthers &&
       currentStatus === 2 &&
       leave.getDataValue("auth2_user_id") !== approver_id
     ) {
@@ -866,9 +922,8 @@ export const cancelLeave = async (
       return res.status(404).json({ message: "İzin talebi bulunamadı." });
     }
 
-    const loggedUser = (req as any).user;
-    const roleId = loggedUser?.role_id;
-    const isAdminOrRevir = roleId === 7 || roleId === 4 || roleId === 5; // Admin, İK, Revir
+    const access = await getLeaveAccessFlags(req);
+    const isAdminOrRevir = access.canBroadLeaveAccess; // Admin, İK (leave.view_all) veya Revir (infirmary.manage)
 
     const isOwner = leave.getDataValue("user_id") === user_id;
 
@@ -959,9 +1014,8 @@ export const updateLeave = async (
       return res.status(404).json({ message: "İzin talebi bulunamadı." });
     }
 
-    const loggedUser = (req as any).user;
-    const roleId = loggedUser?.role_id;
-    const isAdminOrRevir = roleId === 7 || roleId === 4 || roleId === 5;
+    const access = await getLeaveAccessFlags(req);
+    const isAdminOrRevir = access.canBroadLeaveAccess; // Admin, İK (leave.view_all) veya Revir (infirmary.manage)
 
     // 1. Sadece sahibi VEYA Yetkili (Admin/Revir/İK) değiştirebilir
     if (leave.getDataValue("user_id") !== user_id && !isAdminOrRevir) {

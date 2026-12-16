@@ -66,6 +66,7 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
     },
   });
 
@@ -75,6 +76,7 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
     },
   });
 
@@ -84,6 +86,7 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
     },
   });
 
@@ -94,7 +97,8 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
-      queryClient.invalidateQueries({ queryKey: ["personnel-lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["approval-audit-logs"] });
     },
   });
 
@@ -104,7 +108,8 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
-      queryClient.invalidateQueries({ queryKey: ["personnel-lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["approval-audit-logs"] });
     },
   });
 
@@ -115,6 +120,7 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
       queryClient.invalidateQueries({ queryKey: ["lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["approval-audit-logs"] });
     },
   });
 
@@ -124,6 +130,8 @@ export const usePersonnel = (page: number = 1, limit: number = 50, search: strin
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["personnel"] });
+      queryClient.invalidateQueries({ queryKey: ["lookups"] });
+      queryClient.invalidateQueries({ queryKey: ["approval-audit-logs"] });
     },
   });
 

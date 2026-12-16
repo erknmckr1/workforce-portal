@@ -189,6 +189,7 @@ export interface LogApprovalHierarchyChangeParams {
     | "UPDATE_SUPERVISOR"
     | "UPDATE_MANAGER"
     | "UPDATE_USTABASI"
+    | "UPDATE_DEPARTMENT_SECTION"
     | "UPDATE_OPERATOR_AUTH"
     | "SYNC_APPROVALS";
   targetType: "DEPARTMENT" | "SECTION" | "OPERATOR" | "GLOBAL";
@@ -249,6 +250,10 @@ export const logApprovalHierarchyChange = async (
 
       case "UPDATE_USTABASI":
         description = `${actorStr}, '${targetName}' biriminin Ustabaşısını güncelledi. Eski: ${oldStr} ➔ Yeni: ${newStr}. (${affectedCount} personelin onay zinciri güncellendi).`;
+        break;
+
+      case "UPDATE_DEPARTMENT_SECTION":
+        description = `${actorStr}, '${targetName}' biriminin bağlı olduğu bölümü güncelledi. ${notes ? `${notes} ` : ""}(${affectedCount} personelin onay zinciri güncellendi).`;
         break;
 
       case "UPDATE_OPERATOR_AUTH":
