@@ -8,7 +8,6 @@ import {
   LogOut,
   ChevronLeft,
   ChevronDown,
-  Briefcase,
   FileText,
   ShieldCheck,
   MonitorSmartphone,
@@ -314,24 +313,31 @@ export default function Sidebar({
         )}
       >
         {/* Logo Alanı */}
-        <div className={cn("flex items-center border-b border-border/50 overflow-hidden shrink-0 h-20", collapsed ? "justify-center px-0" : "justify-between px-6")}>
-          <div className={cn("flex items-center", collapsed ? "justify-center" : "gap-3")}>
-            <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center shrink-0 shadow-lg shadow-primary/20">
-              <Briefcase className="text-primary-foreground" size={20} />
-            </div>
-            {!collapsed && (
-              <div className="flex flex-col transition-opacity duration-300">
-                <span className="font-black text-lg tracking-tighter text-foreground leading-none">
-                  Midas
-                </span>
-              </div>
-            )}
-          </div>
+        <div
+          className={cn(
+            "relative flex items-center justify-center border-b border-border/50 overflow-hidden shrink-0 h-20",
+            collapsed ? "px-2" : "px-5"
+          )}
+        >
+          <Link
+            to="/panel"
+            className="flex items-center justify-center transition-transform active:scale-95"
+            title="Ana Panel"
+          >
+            <img
+              src="/midas-logo.png"
+              alt="Midas"
+              className={cn(
+                "object-contain select-none drop-shadow-sm transition-all duration-300",
+                collapsed ? "w-15 h-auto" : "h-14 w-auto max-w-52"
+              )}
+            />
+          </Link>
 
           {/* Mobile Close Button */}
           <button
             onClick={onToggle}
-            className="p-2 rounded-xl hover:bg-muted lg:hidden"
+            className="absolute right-3 p-2 rounded-xl hover:bg-muted lg:hidden"
           >
             <ChevronLeft size={20} />
           </button>
@@ -367,13 +373,15 @@ export default function Sidebar({
                 <div key={item.title} className="flex flex-col space-y-1">
                   {hasChildren ? (
                     <button
+                      type="button"
+                      title={collapsed ? item.title : undefined}
                       onClick={() => {
                         if (collapsed) onCollapse(false);
                         setExpandedMenu(isExpanded ? null : item.title);
                       }}
                       className={cn(
-                        "flex items-center rounded-xl transition-all group relative overflow-hidden h-12",
-                        collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-4 px-4 w-full",
+                        "flex items-center rounded-xl transition-all group relative overflow-hidden h-12 cursor-pointer",
+                        collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-3 px-4 w-full",
                         isActive && !isExpanded
                           ? "bg-primary/10 text-primary"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -386,35 +394,31 @@ export default function Sidebar({
                           isActive ? "text-primary" : "group-hover:scale-110",
                         )}
                       />
-                      <span
-                        className={cn(
-                          "font-bold text-sm tracking-tight transition-all duration-300 whitespace-nowrap text-left flex-1",
-                          collapsed
-                            ? "opacity-0 w-0 overflow-hidden pointer-events-none invisible"
-                            : "opacity-100 w-auto ml-4 visible",
-                        )}
-                      >
-                        {item.title}
-                      </span>
                       {!collapsed && (
-                        <ChevronDown
-                          size={16}
-                          className={cn(
-                            "transition-transform text-muted-foreground group-hover:text-foreground",
-                            isExpanded ? "rotate-180" : "rotate-0",
-                          )}
-                        />
+                        <>
+                          <span className="font-bold text-sm tracking-tight whitespace-nowrap text-left flex-1 truncate">
+                            {item.title}
+                          </span>
+                          <ChevronDown
+                            size={16}
+                            className={cn(
+                              "shrink-0 transition-transform text-muted-foreground group-hover:text-foreground",
+                              isExpanded ? "rotate-180" : "rotate-0",
+                            )}
+                          />
+                        </>
                       )}
                     </button>
                   ) : (
                     <Link
                       to={item.path!}
+                      title={collapsed ? item.title : undefined}
                       onClick={() => {
                         if (window.innerWidth < 1024) onToggle();
                       }}
                       className={cn(
                         "flex items-center rounded-xl transition-all group relative overflow-hidden h-12",
-                        collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-4 px-4",
+                        collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-3 px-4 w-full",
                         isActive
                           ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -429,22 +433,14 @@ export default function Sidebar({
                             : "group-hover:scale-110 transition-transform",
                         )}
                       />
-                      <span
-                        className={cn(
-                          "font-bold text-sm tracking-tight transition-all duration-300 whitespace-nowrap",
-                          collapsed
-                            ? "opacity-0 w-0 overflow-hidden pointer-events-none invisible"
-                            : "opacity-100 w-auto ml-4 visible",
-                        )}
-                      >
-                        {item.title}
-                      </span>
+                      {!collapsed && (
+                        <span className="font-bold text-sm tracking-tight whitespace-nowrap truncate">
+                          {item.title}
+                        </span>
+                      )}
 
-                      {isActive && (
-                        <div className={cn(
-                          "absolute w-1 h-6 bg-primary-foreground rounded-r-full transition-all duration-300",
-                          collapsed ? "-left-4" : "left-0"
-                        )} />
+                      {isActive && !collapsed && (
+                        <div className="absolute left-0 w-1 h-6 bg-primary-foreground rounded-r-full transition-all duration-300" />
                       )}
                     </Link>
                   )}
@@ -484,56 +480,54 @@ export default function Sidebar({
         </nav>
 
         {/* Alt Kısım: İşlemler & Çıkış */}
-        <div className="p-4 border-t border-border/50 space-y-2">
-          {/* Kiosk Açma Butonu */}
+        <div className={cn("border-t border-border/50 space-y-2 py-4", collapsed ? "px-2" : "px-4")}>
           {/* Kiosk Açma Butonu */}
           {isAdminUser(user) && (
             <button
+              type="button"
+              title={collapsed ? "Kiosk Ekranı" : undefined}
               onClick={() => useModuleStore.getState().openPopup()}
               className={cn(
-                "flex items-center gap-4 px-4 h-12 w-full rounded-xl transition-all bg-orange-500/10 hover:bg-orange-500 text-foreground hover:text-card group",
-                collapsed ? "lg:justify-center" : "",
+                "flex items-center h-12 rounded-xl transition-all bg-orange-500/10 hover:bg-orange-500 text-foreground hover:text-card group cursor-pointer",
+                collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-3 px-4 w-full",
               )}
             >
               <MonitorSmartphone
                 size={20}
                 className="shrink-0 group-hover:scale-110 transition-transform"
               />
-              <span
-                className={cn(
-                  "font-bold text-sm tracking-tight",
-                  collapsed ? "lg:hidden" : "block",
-                )}
-              >
-                Kiosk Ekranı
-              </span>
+              {!collapsed && (
+                <span className="font-bold text-sm tracking-tight whitespace-nowrap">
+                  Kiosk Ekranı
+                </span>
+              )}
             </button>
           )}
 
           {/* Oturumu Kapat */}
           <button
+            type="button"
+            title={collapsed ? "Oturumu Kapat" : undefined}
             onClick={handleLogout}
             className={cn(
-              "flex items-center rounded-xl transition-all text-muted-foreground hover:bg-destructive/10 hover:text-destructive active:scale-95 h-12",
-              collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-4 px-4 w-full",
+              "flex items-center rounded-xl transition-all text-muted-foreground hover:bg-destructive/10 hover:text-destructive active:scale-95 h-12 cursor-pointer",
+              collapsed ? "justify-center px-0 w-12 mx-auto" : "gap-3 px-4 w-full",
             )}
           >
             <LogOut size={20} className="shrink-0" />
-            <span
-              className={cn(
-                "font-bold text-sm tracking-tight",
-                collapsed ? "lg:hidden" : "block",
-              )}
-            >
-              Oturumu Kapat
-            </span>
+            {!collapsed && (
+              <span className="font-bold text-sm tracking-tight whitespace-nowrap">
+                Oturumu Kapat
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Daraltma Butonu (Desktop Only) */}
+        {/* Daraltma Butonu (Desktop Only — Logo alt çizgisiyle tam hizalı) */}
         <button
+          type="button"
           onClick={() => onCollapse(!collapsed)}
-          className="absolute -right-3 top-10 w-6 h-6 rounded-full bg-background border border-border hidden lg:flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors shadow-sm z-50"
+          className="absolute -right-3 top-20 -translate-y-1/2 w-6 h-6 rounded-full bg-background border border-border hidden lg:flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors shadow-sm z-50 cursor-pointer"
         >
           <ChevronLeft
             size={14}
