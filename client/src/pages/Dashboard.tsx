@@ -1,8 +1,8 @@
-import { useAuthStore } from "../store/authStore";
+import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
-  LayoutDashboard,
+  Bell,
   Clock,
-  UserCheck,
   CalendarDays,
   Banknote,
   AlertTriangle,
@@ -11,21 +11,20 @@ import {
   TrendingDown,
   RefreshCw,
   UtensilsCrossed,
-  Palmtree
+  Palmtree,
+  Headphones,
+  FlaskConical,
+  ClipboardCheck,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { PageHeader } from "@/components/layout/PageHeader";
-import { useEffect, useState } from "react";
-import apiClient from "@/lib/api";
-import {
-  format,
-  isAfter,
-  startOfDay,
-  startOfMonth,
-  endOfMonth,
-} from "date-fns";
-import { useFoodMenu } from "@/hooks/useFoodMenu";
+import { format, startOfDay, endOfMonth, parseISO } from "date-fns";
 import { tr } from "date-fns/locale";
+import { useAuthStore } from "../store/authStore";
+import { PageHeader } from "@/components/layout/PageHeader";
+import apiClient from "@/lib/api";
+import { useFoodMenu } from "@/hooks/useFoodMenu";
+import { hasPermission } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
 
 interface CalendarEvent {
   id: number;
@@ -37,46 +36,57 @@ interface CalendarEvent {
   color_code: string;
 }
 
+interface CurrencyRate {
+  Alış: string;
+  Satış: string;
+  Değişim: string;
+  Tür: string;
+}
+
+interface ITRequestSummary {
+  id: number;
+  status: string;
+}
+
+interface LeaveSummaryItem {
+  id: number;
+  leave_status_id?: number;
+  LeaveStatus?: { code?: string; label?: string };
+}
+
+function parseLocalEventDate(dateStr: string): Date {
+  // YYYY-MM-DD formatını UTC kayması olmadan yerel tarih olarak parse et
+  const ymd = dateStr.slice(0, 10);
+  const parts = ymd.split("-").map(Number);
+  if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+  return parseISO(dateStr);
+}
+
 // Bu Ayki Etkinlikler Widget
 function UpcomingEventsWidget() {
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: events = [], isLoading } = useQuery<CalendarEvent[]>({
+    queryKey: ["dashboard-calendar-events"],
+    queryFn: async () => {
+      const res = await apiClient.get("/calendar");
+      const all: CalendarEvent[] = Array.isArray(res.data?.data)
+        ? res.data.data
+        : [];
 
-  useEffect(() => {
-    const fetchEvents = async () => {
-      try {
-        const res = await apiClient.get("/calendar");
-        const all: CalendarEvent[] = Array.isArray(res.data?.data)
-          ? res.data.data
-          : [];
+      const today = startOfDay(new Date());
+      const monthEnd = endOfMonth(today);
 
-        const today = startOfDay(new Date());
-        const monthStart = startOfMonth(today);
-        const monthEnd = endOfMonth(today);
+      return all
+        .filter((e) => {
+          const d = startOfDay(parseLocalEventDate(e.event_date));
+          return d >= today && d <= monthEnd;
+        })
+        .sort((a, b) => a.event_date.localeCompare(b.event_date));
+    },
+    staleTime: 1000 * 60 * 5,
+  });
 
-        // Bu ay içindeki ve henüz geçmemiş etkinlikleri filtrele
-        const filtered = all
-          .filter((e) => {
-            const d = new Date(e.event_date);
-            return d >= monthStart &&
-              d <= monthEnd &&
-              !isAfter(today, d) === false
-              ? false
-              : d >= today && d <= monthEnd;
-          })
-          .sort((a, b) => a.event_date.localeCompare(b.event_date));
-
-        setEvents(filtered);
-      } catch {
-        setEvents([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchEvents();
-  }, []);
-
-  // Etkinlik türüne göre ikon
   const getIcon = (type: string) => {
     switch (type) {
       case "SALARY":
@@ -91,7 +101,8 @@ function UpcomingEventsWidget() {
     }
   };
 
-  const monthName = format(new Date(), "MMMM yyyy");
+  const todayKey = format(new Date(), "yyyy-MM-dd");
+  const monthName = format(new Date(), "MMMM yyyy", { locale: tr });
 
   return (
     <div className="h-full rounded-2xl bg-card border border-border flex flex-col overflow-hidden">
@@ -115,20 +126,19 @@ function UpcomingEventsWidget() {
 
       {/* Liste */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2 custom-scrollbar">
-        {loading ? (
+        {isLoading ? (
           <div className="flex justify-center items-center h-full">
             <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
           </div>
         ) : events.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
             <CalendarDays size={32} className="opacity-20" />
-            <p className="text-xs font-bold">Bu ay için etkinlik yok</p>
+            <p className="text-xs font-bold">Bu ay için yaklaşan etkinlik yok</p>
           </div>
         ) : (
           events.map((event) => {
-            const date = new Date(event.event_date);
-            const isToday =
-              format(date, "yyyy-MM-dd") === format(new Date(), "yyyy-MM-dd");
+            const date = parseLocalEventDate(event.event_date);
+            const isToday = format(date, "yyyy-MM-dd") === todayKey;
             return (
               <div
                 key={event.id}
@@ -145,7 +155,7 @@ function UpcomingEventsWidget() {
                   style={{ backgroundColor: event.color_code || "#888" }}
                 >
                   <span className="text-[9px] font-black text-primary-foreground opacity-80 uppercase leading-none">
-                    {format(date, "MMM")}
+                    {format(date, "MMM", { locale: tr })}
                   </span>
                   <span className="text-base font-black text-primary-foreground leading-none">
                     {format(date, "dd")}
@@ -160,15 +170,15 @@ function UpcomingEventsWidget() {
                       {event.title}
                     </p>
                   </div>
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
-                    {format(date, "EEEE")}
+                  <p className="text-[10px] text-muted-foreground mt-0.5 capitalize">
+                    {format(date, "EEEE", { locale: tr })}
                     {event.is_half_day && (
-                      <span className="ml-1 text-warning font-bold">
+                      <span className="ml-1 text-warning font-bold normal-case">
                         · Yarım Gün
                       </span>
                     )}
                     {isToday && (
-                      <span className="ml-1 text-primary font-bold">
+                      <span className="ml-1 text-primary font-bold normal-case">
                         · Bugün!
                       </span>
                     )}
@@ -183,14 +193,6 @@ function UpcomingEventsWidget() {
   );
 }
 
-// Döviz / Altın Widget (Kompakt Liste)
-interface CurrencyRate {
-  Alış: string;
-  Satış: string;
-  Değişim: string;
-  Tür: string;
-}
-
 const TRACKED = [
   { key: "gram-altin", label: "Gram Altın", flag: "🪙" },
   { key: "USD", label: "ABD Doları", flag: "🇺🇸" },
@@ -201,33 +203,25 @@ const TRACKED = [
 ];
 
 function CurrencyWidget() {
-  const [rates, setRates] = useState<Record<string, CurrencyRate> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [lastUpdate, setLastUpdate] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-
-  const fetchRates = async (isRefresh = false) => {
-    try {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
-      // Backend proxy üzerinden çekiyoruz
+  const {
+    data: ratesPayload,
+    isLoading,
+    isFetching,
+    refetch,
+  } = useQuery<Record<string, CurrencyRate | string>>({
+    queryKey: ["dashboard-currency-rates"],
+    queryFn: async () => {
       const res = await apiClient.get("/rates/rates");
-      const payload = res.data?.data || {};
-      setRates(payload);
-      setLastUpdate(payload.update_date || "");
-    } catch {
-      setRates(null);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+      return res.data?.data || {};
+    },
+    staleTime: 1000 * 60 * 3,
+    refetchInterval: 1000 * 60 * 5,
+  });
 
-  useEffect(() => {
-    fetchRates();
-    const interval = setInterval(() => fetchRates(), 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const lastUpdate =
+    typeof ratesPayload?.update_date === "string"
+      ? ratesPayload.update_date
+      : "";
 
   return (
     <div className="h-full rounded-2xl bg-card border border-border flex flex-col overflow-hidden">
@@ -239,7 +233,7 @@ function CurrencyWidget() {
           </div>
           <div>
             <h3 className="font-black text-sm text-foreground">
-              Döviz & Altın
+              Döviz &amp; Altın
             </h3>
             <p className="text-[10px] text-muted-foreground">
               Nadir Döviz / Kapalıçarşı
@@ -247,20 +241,20 @@ function CurrencyWidget() {
           </div>
         </div>
         <button
-          onClick={() => fetchRates(true)}
-          className={cn(
-            "text-[9px] font-black uppercase tracking-widest text-muted-foreground py-1 px-2 bg-muted rounded-md flex items-center gap-1 hover:text-foreground transition-colors",
-            refreshing && "animate-spin opacity-50 pointer-events-none",
-          )}
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="text-[9px] font-black uppercase tracking-widest text-muted-foreground py-1 px-2 bg-muted rounded-md flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer disabled:opacity-60"
+          title="Kurları yenile"
         >
-          <RefreshCw size={10} />
-          {lastUpdate ? lastUpdate.split(" ")[1] : "..."}
+          <RefreshCw size={10} className={cn(isFetching && "animate-spin")} />
+          {lastUpdate ? lastUpdate.split(" ")[1] || lastUpdate : "..."}
         </button>
       </div>
 
       {/* Liste */}
       <div className="flex-1 overflow-y-auto p-3 space-y-1.5 custom-scrollbar">
-        {loading ? (
+        {isLoading ? (
           <div className="space-y-2 pt-2">
             {TRACKED.map((c) => (
               <div
@@ -276,15 +270,16 @@ function CurrencyWidget() {
               </div>
             ))}
           </div>
-        ) : !rates ? (
+        ) : !ratesPayload || Object.keys(ratesPayload).length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-2 text-muted-foreground">
             <TrendingDown size={32} className="opacity-20" />
             <p className="text-xs font-bold">Veri alınamadı</p>
           </div>
         ) : (
           TRACKED.map((currency) => {
-            const rate = rates[currency.key] as CurrencyRate | undefined;
-            if (!rate) return null;
+            const rawRate = ratesPayload[currency.key];
+            if (!rawRate || typeof rawRate === "string") return null;
+            const rate = rawRate;
 
             const degisim = rate.Değişim || "";
             const isPositive = !degisim.startsWith("%-");
@@ -353,7 +348,7 @@ function TodaysMenuWidget() {
 
   return (
     <div className="h-full rounded-2xl bg-card border border-border flex flex-col overflow-hidden group">
-      <div className="flex items-center justify-between p-4 border-b border-border shrink-0 ">
+      <div className="flex items-center justify-between p-4 border-b border-border shrink-0">
         <div className="flex items-center gap-2">
           <div className="p-2 rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/20">
             <UtensilsCrossed size={16} />
@@ -387,7 +382,7 @@ function TodaysMenuWidget() {
                 item.trim() !== "" && (
                   <div
                     key={idx}
-                    className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-xl    transition-all text-center group"
+                    className="flex flex-col items-center justify-center gap-1.5 p-2 rounded-xl transition-all text-center group"
                   >
                     <span className="text-lg transition-all transform group-hover:scale-110">
                       {["🍜", "🍗", "🍚", "🥗", "🍰", "🥛", "🥐"][idx] || "🍽️"}
@@ -413,6 +408,107 @@ function TodaysMenuWidget() {
 
 export default function Dashboard() {
   const { user } = useAuthStore();
+  const navigate = useNavigate();
+
+  const canApproveLeave = hasPermission(user, "leave.approve");
+  const canManageIT = hasPermission(user, "it.manage");
+  const canViewMilyem = hasPermission(user, "reports.milyem");
+
+  // Kart 2: Onay bekleyen izinler (yöneticiyse) veya kullanıcının kendi izin talepleri
+  const { data: leaveSummary, isLoading: isLeaveSummaryLoading } = useQuery({
+    queryKey: [
+      "dashboard-leave-summary",
+      user?.id_dec,
+      canApproveLeave ? "approvals" : "own",
+    ],
+    enabled: Boolean(user?.id_dec),
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      if (canApproveLeave) {
+        const res = await apiClient.get("/leave", {
+          params: {
+            approver_id: user?.id_dec,
+            is_history: false,
+            page: 1,
+            limit: 1,
+          },
+        });
+        return {
+          mode: "approvals" as const,
+          count: Number(res.data?.totalCount ?? 0),
+          total: Number(res.data?.totalCount ?? 0),
+        };
+      }
+
+      const res = await apiClient.get("/leave", {
+        params: {
+          user_id: user?.id_dec,
+          page: 1,
+          limit: 50,
+        },
+      });
+      const rows: LeaveSummaryItem[] = Array.isArray(res.data?.data)
+        ? res.data.data
+        : [];
+      const pendingCount = rows.filter((l) => {
+        const code = String(l.LeaveStatus?.code || "").toUpperCase();
+        if (code) {
+          return code.includes("PENDING") || code === "WAITING";
+        }
+        return l.leave_status_id === 1 || l.leave_status_id === 2;
+      }).length;
+
+      return {
+        mode: "own" as const,
+        count: pendingCount,
+        total: Number(res.data?.totalCount ?? rows.length),
+      };
+    },
+  });
+
+  // Kart 3: IT Destek Talepleri (IT ekibiyse tüm açık talepler, değilse kendi açık talepleri)
+  const { data: itSummary, isLoading: isItSummaryLoading } = useQuery({
+    queryKey: ["dashboard-it-summary", user?.id_dec, canManageIT],
+    enabled: Boolean(user?.id_dec),
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const res = await apiClient.get("/it-requests");
+      const rows: ITRequestSummary[] = Array.isArray(res.data?.data)
+        ? res.data.data
+        : [];
+      const openCount = rows.filter(
+        (r) => r.status !== "Çözüldü" && r.status !== "İptal Edildi",
+      ).length;
+      return {
+        openCount,
+        totalCount: rows.length,
+      };
+    },
+  });
+
+  // Kart 4A: Açık Milyem Sapmaları (reports.milyem yetkisi varsa)
+  const { data: openMilyemCount = 0, isLoading: isMilyemLoading } = useQuery({
+    queryKey: ["dashboard-milyem-open-cases"],
+    enabled: Boolean(user?.id_dec) && canViewMilyem,
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const res = await apiClient.get("/milyem-mail/cases", {
+        params: { status: "OPEN" },
+      });
+      return Array.isArray(res.data?.data) ? res.data.data.length : 0;
+    },
+  });
+
+  // Kart 4B: Okunmamış Bildirimler (reports.milyem yetkisi yoksa)
+  const { data: unreadNotifications = 0, isLoading: isNotifLoading } = useQuery({
+    queryKey: ["dashboard-unread-notifications", user?.id_dec],
+    enabled: Boolean(user?.id_dec) && !canViewMilyem,
+    staleTime: 1000 * 60,
+    queryFn: async () => {
+      const res = await apiClient.get("/notifications/my");
+      return Number(res.data?.unreadCount ?? 0);
+    },
+  });
 
   return (
     <div className="flex flex-col h-full lg:h-[calc(100vh-160px)] gap-6 animate-in fade-in slide-in-from-bottom-2 duration-500 lg:overflow-hidden">
@@ -442,36 +538,84 @@ export default function Dashboard() {
           />
         </div>
 
-        {/* Hızlı İstatistik Kartları */}
+        {/* Hızlı İstatistik Kartları (Canlı & Yetkiye Göre Tıklanabilir) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
             title="Kalan Yıllık İzin"
-            value={`${user?.leave_balance || 0} Gün`}
+            value={`${user?.leave_balance ?? 0} Gün`}
             icon={Palmtree}
             trend="Güncel Bakiye"
+            badge="İzinlerim"
             color="bg-emerald-500"
+            onClick={() => navigate("/leaves")}
           />
+
           <StatCard
-            title=""
-            value=""
-            icon={Clock}
-            trend="Bu Ay Toplam"
+            title={canApproveLeave ? "Onay Bekleyen İzin" : "İzin Taleplerim"}
+            value={
+              isLeaveSummaryLoading
+                ? "..."
+                : canApproveLeave
+                  ? `${leaveSummary?.count ?? 0} Talep`
+                  : `${leaveSummary?.count ?? 0} Bekleyen`
+            }
+            icon={canApproveLeave ? ClipboardCheck : Clock}
+            trend={
+              canApproveLeave
+                ? (leaveSummary?.count ?? 0) > 0
+                  ? "Onayınızı bekliyor"
+                  : "Bekleyen onay yok"
+                : `Toplam ${leaveSummary?.total ?? 0} izin kaydı`
+            }
+            badge={canApproveLeave ? "Onaylar" : "Taleplerim"}
             color="bg-orange-500"
+            onClick={() =>
+              navigate(canApproveLeave ? "/leave-approvals" : "/leaves")
+            }
           />
+
           <StatCard
-            title="Durum"
-            value="Aktif Çalışıyor"
-            icon={UserCheck}
-            trend="08:30 Giriş"
-            color="bg-green-500"
+            title={canManageIT ? "Açık IT Talepleri" : "IT Destek Taleplerim"}
+            value={
+              isItSummaryLoading ? "..." : `${itSummary?.openCount ?? 0} Açık`
+            }
+            icon={Headphones}
+            trend={`Toplam ${itSummary?.totalCount ?? 0} destek kaydı`}
+            badge={canManageIT ? "Yönetim" : "Destek"}
+            color="bg-sky-500"
+            onClick={() =>
+              navigate(canManageIT ? "/settings/it-support" : "/it-requests")
+            }
           />
-          <StatCard
-            title=""
-            value=""
-            icon={LayoutDashboard}
-            trend=""
-            color="bg-purple-500"
-          />
+
+          {canViewMilyem ? (
+            <StatCard
+              title="Açık Milyem Sapması"
+              value={isMilyemLoading ? "..." : `${openMilyemCount} Sipariş`}
+              icon={FlaskConical}
+              trend={
+                openMilyemCount > 0
+                  ? "Netice / tekrar kontrol bekliyor"
+                  : "Açık sapma bulunmuyor"
+              }
+              badge="FR.KL.76"
+              color="bg-amber-500"
+              onClick={() => navigate("/milyem-kontrol")}
+            />
+          ) : (
+            <StatCard
+              title="Okunmamış Bildirim"
+              value={isNotifLoading ? "..." : `${unreadNotifications} Adet`}
+              icon={Bell}
+              trend={
+                unreadNotifications > 0
+                  ? "Yeni portal bildiriminiz var"
+                  : "Tüm bildirimler okundu"
+              }
+              badge="Bildirimler"
+              color="bg-purple-500"
+            />
+          )}
         </div>
       </div>
 
@@ -506,19 +650,49 @@ interface StatCardProps {
   value: string;
   icon: LucideIcon;
   trend: string;
+  badge?: string;
   color: string;
+  onClick?: () => void;
 }
 
-function StatCard({ title, value, icon: Icon, trend, color }: StatCardProps) {
+function StatCard({
+  title,
+  value,
+  icon: Icon,
+  trend,
+  badge,
+  color,
+  onClick,
+}: StatCardProps) {
   return (
-    <div className="bg-card p-4 rounded-2xl border border-border shadow-sm hover:shadow-md transition-all group">
+    <div
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      className={cn(
+        "bg-card p-4 rounded-2xl border border-border shadow-sm hover:shadow-md transition-all group",
+        onClick && "cursor-pointer hover:border-primary/40",
+      )}
+    >
       <div className="flex justify-between items-start mb-3">
         <div className={cn("p-2.5 rounded-xl text-card shadow-lg", color)}>
           <Icon size={20} />
         </div>
-        <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground py-1 px-2 bg-muted rounded-md hidden lg:inline-block">
-          Giriş Yapıldı
-        </span>
+        {badge && (
+          <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground py-1 px-2 bg-muted rounded-md hidden lg:inline-block group-hover:text-foreground transition-colors">
+            {badge}
+          </span>
+        )}
       </div>
       <div>
         <h3 className="text-muted-foreground text-[10px] font-black uppercase tracking-[0.15em] mb-1">
@@ -534,5 +708,3 @@ function StatCard({ title, value, icon: Icon, trend, color }: StatCardProps) {
     </div>
   );
 }
-
-import { cn } from "@/lib/utils";
