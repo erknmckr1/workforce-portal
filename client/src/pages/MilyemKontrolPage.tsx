@@ -42,6 +42,9 @@ import {
   deleteMilyemRuleApi,
   evaluateMilyemOrders,
   exportMilyemReportToExcel,
+  fetchMilyemDeviationCasesApi,
+  fetchMilyemMailConfigApi,
+  fetchMilyemMailLogsApi,
   fetchMilyemRulesFromApi,
   formatDiff,
   formatMilyem,
@@ -51,9 +54,12 @@ import {
   loadMilyemDataset,
   loadOrderOverrides,
   parseToleranceExcelFile,
+  reopenMilyemCaseApi,
   resetAllMilyemDemoData,
+  resolveMilyemCaseApi,
   saveActionLogs,
   saveOrderOverrides,
+  sendMilyemMailApi,
   toggleMilyemRuleApi,
   updateMilyemRuleApi,
   type MilyemRuleUpsertPayload,
@@ -66,6 +72,7 @@ import SmartGridTable, {
 import MilyemOrderDetailModal from "@/components/milyem/MilyemOrderDetailModal";
 import MilyemRuleModal from "@/components/milyem/MilyemRuleModal";
 import MilyemMailPreviewModal from "@/components/milyem/MilyemMailPreviewModal";
+import MilyemMailLogsTab from "@/components/milyem/MilyemMailLogsTab";
 import { cn } from "@/lib/utils";
 
 type MilyemColumnKey =
@@ -212,8 +219,71 @@ export default function MilyemKontrolPage() {
     },
   });
 
+  // --- CANLI MSSQL MAIL & SAPMA TAKİP MOTORU (/api/milyem-mail) ---
+  const { data: mailConfig } = useQuery({
+    queryKey: ["milyem-mail-config"],
+    queryFn: fetchMilyemMailConfigApi,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const {
+    data: deviationCases = [],
+    isLoading: isCasesLoading,
+    refetch: refetchCases,
+  } = useQuery({
+    queryKey: ["milyem-deviation-cases"],
+    queryFn: () => fetchMilyemDeviationCasesApi(),
+    staleTime: 1000 * 60,
+  });
+
+  const {
+    data: mailLogs = [],
+    isLoading: isMailLogsLoading,
+    refetch: refetchMailLogs,
+  } = useQuery({
+    queryKey: ["milyem-mail-logs"],
+    queryFn: fetchMilyemMailLogsApi,
+    staleTime: 1000 * 60,
+  });
+
+  const sendMailMutation = useMutation({
+    mutationFn: sendMilyemMailApi,
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-deviation-cases"] });
+      queryClient.invalidateQueries({ queryKey: ["milyem-mail-logs"] });
+      toast.success(res.message);
+    },
+  });
+
+  const resolveCaseMutation = useMutation({
+    mutationFn: ({
+      caseId,
+      payload,
+    }: {
+      caseId: number;
+      payload: { resolutionType: string; resolutionNote: string };
+    }) => resolveMilyemCaseApi(caseId, payload),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-deviation-cases"] });
+      toast.success(res.message);
+    },
+  });
+
+  const reopenCaseMutation = useMutation({
+    mutationFn: (caseId: number) => reopenMilyemCaseApi(caseId),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["milyem-deviation-cases"] });
+      toast.success(res.message);
+    },
+    onError: (err) => {
+      toast.error(extractApiError(err, "Kayıt yeniden açılamadı."));
+    },
+  });
+
   // --- UI / FILTER STATE ---
-  const [activeTab, setActiveTab] = useState<"report" | "rules">("report");
+  const [activeTab, setActiveTab] = useState<"report" | "rules" | "mail-logs">(
+    "report"
+  );
   const [readingViewMode, setReadingViewMode] = useState<"latest" | "all">(
     "latest"
   );
@@ -243,11 +313,40 @@ export default function MilyemKontrolPage() {
 
   const toleranceFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // --- EVALUATED ORDERS (Her ZLAB ölçümü ayrı satır) ---
-  const evaluatedOrders = useMemo(
-    () => evaluateMilyemOrders(dataset, rules, overrides),
-    [dataset, rules, overrides]
-  );
+  // --- EVALUATED ORDERS (Her ZLAB ölçümü ayrı satır + canlı MSSQL mail izi) ---
+  const evaluatedOrders = useMemo(() => {
+    const base = evaluateMilyemOrders(dataset, rules, overrides);
+    if (deviationCases.length === 0 && mailLogs.length === 0) return base;
+
+    // Sipariş bazlı en son başarılı mail tarihini MSSQL'den eşleştir
+    const lastMailedByOrder = new Map<string, string>();
+    for (const log of mailLogs) {
+      if (log.deliveryStatus !== "SENT") continue;
+      const existing = lastMailedByOrder.get(log.orderNo);
+      if (!existing || log.createdAt > existing) {
+        lastMailedByOrder.set(log.orderNo, log.createdAt);
+      }
+    }
+    for (const c of deviationCases) {
+      if (!c.lastNotifiedAt) continue;
+      const existing = lastMailedByOrder.get(c.orderNo);
+      if (!existing || c.lastNotifiedAt > existing) {
+        lastMailedByOrder.set(c.orderNo, c.lastNotifiedAt);
+      }
+    }
+
+    return base.map((row) => {
+      const dbMailedAt = lastMailedByOrder.get(row.orderNo);
+      if (!dbMailedAt) return row;
+      return {
+        ...row,
+        lastMailedAt:
+          !row.lastMailedAt || dbMailedAt > row.lastMailedAt
+            ? dbMailedAt
+            : row.lastMailedAt,
+      };
+    });
+  }, [dataset, rules, overrides, deviationCases, mailLogs]);
 
   // --- UNIQUE FILTER OPTIONS ---
   const availableCarats = useMemo(() => {
@@ -1128,47 +1227,45 @@ export default function MilyemKontrolPage() {
     setMailModalOpen(true);
   };
 
-  const handleConfirmMailSend = (payload: {
-    recipients: string[];
-    cc: string[];
+  const handleConfirmMailSend = async (payload: {
+    selectedOrders: MilyemEvaluatedOrder[];
+    includeReminderCaseIds: number[];
+    recipientsTo: string[];
+    recipientsCc: string[];
+    replyTo: string;
     subject: string;
-    message: string;
-    orderNos: string[];
+    introMessage: string;
   }) => {
-    const now = new Date().toISOString();
-    const nextOverrides = { ...overrides };
-    const newLogs: MilyemActionLog[] = [];
-    const uniqueOrderNos = Array.from(new Set(payload.orderNos));
+    try {
+      await sendMailMutation.mutateAsync({
+        selectedOrders: payload.selectedOrders,
+        includeReminderCaseIds: payload.includeReminderCaseIds,
+        recipientsTo: payload.recipientsTo,
+        recipientsCc: payload.recipientsCc,
+        replyTo: payload.replyTo || undefined,
+        subject: payload.subject,
+        introMessage: payload.introMessage,
+      });
 
-    for (const orderNo of uniqueOrderNos) {
-      const prev = nextOverrides[orderNo];
-      nextOverrides[orderNo] = {
-        note:
-          prev?.note ||
-          "Atölye Merkez birimine tekrar kontrol için mail ile bildirildi.",
-        lastMailedAt: now,
-        updatedAt: now,
-        updatedBy: currentUserName,
-      };
-      newLogs.push({
-        id: `log-${Date.now()}-${orderNo}`,
-        orderNo,
+      const now = new Date().toISOString();
+      const newLogs: MilyemActionLog[] = payload.selectedOrders.map((o) => ({
+        id: `log-${Date.now()}-${o.orderNo}`,
+        orderNo: o.orderNo,
         actionType: "MAIL_WORKSHOP",
-        summary: `Atölye Merkez'e bildirim maili kaydedildi (${payload.recipients.join(", ")})`,
+        summary: `Atölye maili gönderildi (${payload.recipientsTo.join(", ")})`,
         details: payload.subject,
-        recipients: [...payload.recipients, ...payload.cc],
+        recipients: [...payload.recipientsTo, ...payload.recipientsCc],
         performedBy: currentUserName,
         createdAt: now,
-      });
+      }));
+      if (newLogs.length > 0) appendLogs(newLogs);
+      setSelectedRowKeys([]);
+    } catch (err) {
+      queryClient.invalidateQueries({ queryKey: ["milyem-mail-logs"] });
+      throw new Error(
+        extractApiError(err, "Mail gönderimi sırasında bir hata oluştu.")
+      );
     }
-
-    setOverrides(nextOverrides);
-    saveOrderOverrides(nextOverrides);
-    appendLogs(newLogs);
-    setSelectedRowKeys([]);
-    toast.success(
-      `${uniqueOrderNos.length} sipariş için Atölye Merkez mail bildirimi kaydedildi.`
-    );
   };
 
   const handleResetDemo = useCallback(() => {
@@ -1406,10 +1503,12 @@ export default function MilyemKontrolPage() {
         </button>
       </div>
 
-      {/* SEKMELER: RAPOR TABLOSU & MALZEME KURALLARI (DB) */}
+      {/* SEKMELER: RAPOR TABLOSU, MALZEME KURALLARI & MAIL/SAPMA LOGLARI */}
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "report" | "rules")}
+        onValueChange={(v) =>
+          setActiveTab(v as "report" | "rules" | "mail-logs")
+        }
         className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
@@ -1427,6 +1526,14 @@ export default function MilyemKontrolPage() {
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Malzeme Kuralları ({customRules.length})
+            </TabsTrigger>
+            <TabsTrigger
+              value="mail-logs"
+              className="gap-1.5 font-bold text-xs px-3 h-7 cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Mail &amp; Sapma Logları (
+              {deviationCases.filter((c) => c.status === "OPEN").length})
             </TabsTrigger>
           </TabsList>
 
@@ -1699,6 +1806,37 @@ export default function MilyemKontrolPage() {
             }}
           />
         </TabsContent>
+
+        {/* TAB 3: MAIL & SAPMA TAKİP LOGLARI (MSSQL CANLI) */}
+        <TabsContent
+          value="mail-logs"
+          className="flex-1 min-h-0 flex flex-col mt-0 overflow-hidden"
+        >
+          <MilyemMailLogsTab
+            cases={deviationCases}
+            logs={mailLogs}
+            mailConfig={mailConfig}
+            isLoadingCases={isCasesLoading}
+            isLoadingLogs={isMailLogsLoading}
+            isResolving={resolveCaseMutation.isPending}
+            onRefresh={() => {
+              refetchCases();
+              refetchMailLogs();
+            }}
+            onResolveCase={async (caseId, payload) => {
+              try {
+                await resolveCaseMutation.mutateAsync({ caseId, payload });
+              } catch (err) {
+                throw new Error(
+                  extractApiError(err, "Sapma kaydı kapatılamadı.")
+                );
+              }
+            }}
+            onReopenCase={async (caseId) => {
+              await reopenCaseMutation.mutateAsync(caseId);
+            }}
+          />
+        </TabsContent>
       </Tabs>
 
       {/* MODALLAR */}
@@ -1729,6 +1867,9 @@ export default function MilyemKontrolPage() {
         open={mailModalOpen}
         onOpenChange={setMailModalOpen}
         orders={mailTargetOrders}
+        openCases={deviationCases}
+        mailConfig={mailConfig}
+        isSending={sendMailMutation.isPending}
         onConfirmSend={handleConfirmMailSend}
       />
     </div>

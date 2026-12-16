@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -48,8 +48,18 @@ interface MilyemRuleModalProps {
   ) => Promise<void> | void;
 }
 
-export default function MilyemRuleModal({
-  open,
+export default function MilyemRuleModal(props: MilyemRuleModalProps) {
+  const { open, onOpenChange, initialRule, presetMaterial } = props;
+  const formKey = `${initialRule?.id ?? "new"}:${presetMaterial?.materialNo ?? ""}`;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open && <MilyemRuleModalForm key={formKey} {...props} />}
+    </Dialog>
+  );
+}
+
+function MilyemRuleModalForm({
   onOpenChange,
   initialRule,
   presetMaterial,
@@ -58,41 +68,26 @@ export default function MilyemRuleModal({
   isSaving = false,
   onSave,
 }: MilyemRuleModalProps) {
-  const [materialNo, setMaterialNo] = useState("");
-  const [materialDescription, setMaterialDescription] = useState("");
-  const [minLimit, setMinLimit] = useState("");
-  const [maxLimit, setMaxLimit] = useState("");
-  const [isActive, setIsActive] = useState(true);
-  const [note, setNote] = useState("");
+  const [materialNo, setMaterialNo] = useState(
+    () => initialRule?.materialNo || presetMaterial?.materialNo || ""
+  );
+  const [materialDescription, setMaterialDescription] = useState(
+    () =>
+      initialRule?.materialDescription ||
+      presetMaterial?.materialShortText ||
+      ""
+  );
+  const [minLimit, setMinLimit] = useState(() =>
+    initialRule ? String(initialRule.minLimit) : ""
+  );
+  const [maxLimit, setMaxLimit] = useState(() =>
+    initialRule ? String(initialRule.maxLimit) : ""
+  );
+  const [isActive, setIsActive] = useState(() =>
+    initialRule ? initialRule.isActive : true
+  );
+  const [note, setNote] = useState(() => initialRule?.note || "");
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setError(null);
-
-    if (initialRule) {
-      setMaterialNo(initialRule.materialNo);
-      setMaterialDescription(initialRule.materialDescription || "");
-      setMinLimit(String(initialRule.minLimit));
-      setMaxLimit(String(initialRule.maxLimit));
-      setIsActive(initialRule.isActive);
-      setNote(initialRule.note || "");
-    } else if (presetMaterial) {
-      setMaterialNo(presetMaterial.materialNo);
-      setMaterialDescription(presetMaterial.materialShortText);
-      setMinLimit("");
-      setMaxLimit("");
-      setIsActive(true);
-      setNote("");
-    } else {
-      setMaterialNo("");
-      setMaterialDescription("");
-      setMinLimit("");
-      setMaxLimit("");
-      setIsActive(true);
-      setNote("");
-    }
-  }, [open, initialRule, presetMaterial]);
 
   const handleMaterialSelect = (selectedCode: string) => {
     setMaterialNo(selectedCode);
@@ -181,7 +176,6 @@ export default function MilyemRuleModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg font-black">
@@ -389,6 +383,5 @@ export default function MilyemRuleModal({
           </DialogFooter>
         </form>
       </DialogContent>
-    </Dialog>
   );
 }

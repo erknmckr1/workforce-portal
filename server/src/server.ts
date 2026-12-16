@@ -26,6 +26,8 @@ import visitorContactRoutes from "./routes/visitorContactRoutes";
 import surveyRoutes from "./routes/surveyRoutes";
 import qualityReportRoutes from "./routes/qualityReportRoutes";
 import milyemRuleRoutes from "./routes/milyemRuleRoutes";
+import milyemMailRoutes from "./routes/milyemMailRoutes";
+import { startMilyemMailScheduler } from "./services/milyemMailScheduler";
 import roleRoutes from "./routes/roleRoutes";
 import { seedInitialSurveysIfEmpty } from "./controllers/surveyController";
 import { seedInitialMilyemRulesIfEmpty } from "./controllers/milyemRuleController";
@@ -77,6 +79,7 @@ app.use("/api/export", exportRoutes);
 app.use("/api/surveys", surveyRoutes);
 app.use("/api/quality-report", qualityReportRoutes);
 app.use("/api/milyem-rules", milyemRuleRoutes);
+app.use("/api/milyem-mail", milyemMailRoutes);
 app.use("/api/roles", roleRoutes);
 
 // Fotoğrafları frontend için /photos adresi ile dışarı aç
@@ -177,6 +180,7 @@ const startServer = async () => {
     }
 
     startLeaveBalanceSyncScheduler();
+    startMilyemMailScheduler();
 
     const startListening = (portToTry: number) => {
       const server = app

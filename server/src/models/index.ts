@@ -37,6 +37,8 @@ import Visitor from "./Visitor";
 import VisitorContact from "./VisitorContact";
 import CompanySurvey from "./CompanySurvey";
 import MilyemMaterialRule from "./MilyemMaterialRule";
+import MilyemDeviationCase from "./MilyemDeviationCase";
+import MilyemMailLog from "./MilyemMailLog";
 
 // --- Lookups & Operator Associations ---
 Section.hasMany(Department, { foreignKey: "section_id" });
@@ -195,5 +197,7 @@ export {
     Visitor,
     VisitorContact,
     CompanySurvey,
-    MilyemMaterialRule
+    MilyemMaterialRule,
+    MilyemDeviationCase,
+    MilyemMailLog
 };

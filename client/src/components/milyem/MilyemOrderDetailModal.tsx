@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -53,14 +53,18 @@ export default function MilyemOrderDetailModal({
   onOpenRuleEditor,
   onOpenMailForOrder,
 }: MilyemOrderDetailModalProps) {
-  const [note, setNote] = useState("");
-
-  useEffect(() => {
-    if (!order || !open) return;
-    setNote(order.note);
-  }, [order, open]);
+  const [noteDraft, setNoteDraft] = useState<{
+    key: string;
+    value: string;
+  } | null>(null);
 
   if (!order) return null;
+
+  const currentNoteKey = `${order.rowKey}:${open}`;
+  const note =
+    noteDraft && noteDraft.key === currentNoteKey ? noteDraft.value : order.note;
+  const setNote = (value: string) =>
+    setNoteDraft({ key: currentNoteKey, value });
 
   const orderLogs = actionLogs.filter((l) => l.orderNo === order.orderNo);
 

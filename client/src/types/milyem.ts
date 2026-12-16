@@ -124,3 +124,84 @@ export interface MilyemDataset {
   zlab: MilyemLabReading[];
   coois: MilyemCooisOrder[];
 }
+
+export type MilyemCaseStatus = "OPEN" | "RESOLVED_RETEST" | "RESOLVED_MANUAL";
+export type MilyemMailKind = "INITIAL" | "REMINDER" | "MANUAL";
+export type MilyemMailTriggerType = "AUTO" | "MANUAL";
+export type MilyemMailDeliveryStatus = "SENT" | "FAILED";
+
+export interface MilyemMailConfig {
+  defaultTo: string[];
+  defaultCc: string[];
+  escalationCc: string[];
+  replyTo: string;
+  usesDedicatedSmtp: boolean;
+  schedulerEnabled: boolean;
+  scheduleHours: string[];
+  reminderHours: number;
+  maxReminders: number;
+  escalationAfterReminders: number;
+  startDate: string;
+}
+
+export interface MilyemDeviationCase {
+  id: number;
+  fingerprint: string;
+  orderNo: string;
+  materialNo: string;
+  materialShortText: string;
+  readingTag: string;
+  productionDate: string;
+  analysisDate: string;
+  ayarlananMilyem: number;
+  labMilyem: number;
+  fark: number;
+  evalStatus: "LOW" | "HIGH";
+  appliedRuleSummary: string;
+  status: MilyemCaseStatus;
+  firstNotifiedAt: string | null;
+  lastNotifiedAt: string | null;
+  reminderCount: number;
+  resolutionType: string | null;
+  resolutionNote: string;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface MilyemMailLogRecord {
+  id: number;
+  batchId: string;
+  caseId: number | null;
+  orderNo: string;
+  materialNo: string;
+  materialShortText: string;
+  readingTag: string;
+  productionDate: string;
+  analysisDate: string;
+  ayarlananMilyem: number | null;
+  labMilyem: number | null;
+  fark: number | null;
+  evalStatus: string;
+  appliedRuleSummary: string;
+  mailKind: MilyemMailKind;
+  triggerType: MilyemMailTriggerType;
+  recipientsTo: string;
+  recipientsCc: string;
+  subject: string;
+  note: string;
+  deliveryStatus: MilyemMailDeliveryStatus;
+  smtpMessageId: string | null;
+  errorMessage: string | null;
+  sentBy: string;
+  createdAt: string;
+}
+
+export interface MilyemMailPreviewData {
+  config: MilyemMailConfig;
+  syncStats: { autoResolvedCount: number; createdCount: number };
+  initialCases: MilyemDeviationCase[];
+  reminderCases: MilyemDeviationCase[];
+  waitingReminderCases: MilyemDeviationCase[];
+  escalationTriggered: boolean;
+}

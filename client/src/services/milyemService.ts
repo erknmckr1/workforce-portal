@@ -8,9 +8,13 @@ import type {
   MilyemActionLog,
   MilyemCooisOrder,
   MilyemDataset,
+  MilyemDeviationCase,
   MilyemEvalStatus,
   MilyemEvaluatedOrder,
   MilyemLabReading,
+  MilyemMailConfig,
+  MilyemMailLogRecord,
+  MilyemMailPreviewData,
   MilyemMaterialRule,
   MilyemMb51Item,
   MilyemOrderOverride,
@@ -175,6 +179,110 @@ export async function bulkImportMilyemRulesApi(
     message: res.data.message,
     stats: res.data.stats,
   };
+}
+
+// --- LIVE MSSQL MAIL & DEVIATION ENGINE API (/api/milyem-mail) ---
+
+export async function fetchMilyemMailConfigApi(): Promise<MilyemMailConfig> {
+  const res = await apiClient.get<{ success: boolean; data: MilyemMailConfig }>(
+    "/milyem-mail/config"
+  );
+  return res.data.data;
+}
+
+export async function fetchMilyemDeviationCasesApi(
+  status?: string
+): Promise<MilyemDeviationCase[]> {
+  const res = await apiClient.get<{
+    success: boolean;
+    data: MilyemDeviationCase[];
+  }>("/milyem-mail/cases", {
+    params: status ? { status } : undefined,
+  });
+  return res.data.data || [];
+}
+
+export async function fetchMilyemMailLogsApi(): Promise<MilyemMailLogRecord[]> {
+  const res = await apiClient.get<{
+    success: boolean;
+    data: MilyemMailLogRecord[];
+  }>("/milyem-mail/logs");
+  return res.data.data || [];
+}
+
+export function mapEvaluatedOrderToMailPayload(o: MilyemEvaluatedOrder) {
+  return {
+    orderNo: o.orderNo,
+    materialNo: o.materialNo,
+    materialShortText: o.materialShortText,
+    readingTag: o.readingTag,
+    productionDate: o.productionDate,
+    analysisDate: o.lastAnalysisDate,
+    ayarlananMilyem: o.ayarlananMilyem,
+    labMilyem: o.labMilyem,
+    fark: o.fark,
+    evalStatus: o.evalStatus,
+    appliedRuleSummary: formatRuleSummary(o.appliedRule),
+    note: o.note,
+  };
+}
+
+export async function previewMilyemMailApi(
+  orders: MilyemEvaluatedOrder[],
+  includeAllOpenReminders = false
+): Promise<MilyemMailPreviewData> {
+  const res = await apiClient.post<{
+    success: boolean;
+    data: MilyemMailPreviewData;
+  }>("/milyem-mail/preview", {
+    orders: orders.map(mapEvaluatedOrderToMailPayload),
+    includeAllOpenReminders,
+  });
+  return res.data.data;
+}
+
+export async function sendMilyemMailApi(payload: {
+  selectedOrders?: MilyemEvaluatedOrder[];
+  includeReminderCaseIds?: number[];
+  includeDueReminders?: boolean;
+  recipientsTo: string[];
+  recipientsCc?: string[];
+  replyTo?: string;
+  subject: string;
+  introMessage?: string;
+}): Promise<{
+  message: string;
+  data: {
+    batchId: string;
+    deliveryStatus: "SENT" | "FAILED";
+    initialCount: number;
+    reminderCount: number;
+    escalationApplied: boolean;
+  };
+}> {
+  const res = await apiClient.post("/milyem-mail/send", {
+    ...payload,
+    selectedOrders: payload.selectedOrders?.map(mapEvaluatedOrderToMailPayload),
+  });
+  return {
+    message: res.data.message,
+    data: res.data.data,
+  };
+}
+
+export async function resolveMilyemCaseApi(
+  caseId: number,
+  payload: { resolutionType: string; resolutionNote: string }
+): Promise<{ message: string; data: MilyemDeviationCase }> {
+  const res = await apiClient.post(`/milyem-mail/cases/${caseId}/resolve`, payload);
+  return { message: res.data.message, data: res.data.data };
+}
+
+export async function reopenMilyemCaseApi(
+  caseId: number
+): Promise<{ message: string; data: MilyemDeviationCase }> {
+  const res = await apiClient.post(`/milyem-mail/cases/${caseId}/reopen`);
+  return { message: res.data.message, data: res.data.data };
 }
 
 export async function parseToleranceExcelFile(
