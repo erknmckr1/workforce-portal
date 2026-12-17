@@ -447,8 +447,9 @@ export default function PartiRaporuPage() {
                 type="text"
                 value={search}
                 onChange={(e) => handleSearchChange(e.target.value)}
-                placeholder="Parti No..."
-                className="h-7.5 w-28 sm:w-32 pl-7 pr-6 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground placeholder:text-muted-foreground outline-none focus:border-indigo-500 transition-colors font-mono"
+                placeholder="149 veya 149/2"
+                title="Parti veya alt parti ara (örn: 149, 149/2, /2)"
+                className="h-7.5 w-32 sm:w-36 pl-7 pr-6 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground placeholder:text-muted-foreground outline-none focus:border-indigo-500 transition-colors font-mono"
               />
               {search && (
                 <button

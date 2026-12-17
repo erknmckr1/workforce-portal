@@ -56,6 +56,23 @@ const ZOOM_STEP_FACTOR = 1.2;
 const clampZoom = (z: number) =>
   Math.round(Math.min(MAX_TIME_ZOOM, Math.max(MIN_TIME_ZOOM, z)) * 100) / 100;
 
+const matchesPartiSearch = (row: PartiReportRow, rawQuery: string): boolean => {
+  const q = rawQuery.trim().replace(/^#/, "").trim().toLowerCase();
+  if (!q) return true;
+  const p = row.parti_no.trim().toLowerCase();
+  const a = row.alt_parti.trim().toLowerCase();
+  if (q.includes("/")) {
+    const [rawParti, rawAlt] = q.split("/");
+    const partiPart = (rawParti || "").trim();
+    const altPart = (rawAlt || "").trim();
+    if (partiPart && altPart) return p === partiPart && a === altPart;
+    if (partiPart) return p === partiPart;
+    if (altPart) return a === altPart;
+    return true;
+  }
+  return p.includes(q);
+};
+
 interface DailyConnector {
   id: string;
   partiNo: string;
@@ -210,11 +227,10 @@ export function PartiScheduleModal({
     [open, windowStartMs, daySpan, nowMs]
   );
 
-  // Parti filtresi (varsa sadece eşleşen partileri göster; yoksa tümünü çiz)
+  // Parti / Alt Parti filtresi (örn: 149, 149/2, /2)
   const filteredRows = useMemo(() => {
-    const q = partyFilter.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => r.parti_no.toLowerCase().includes(q));
+    if (!partyFilter.trim()) return rows;
+    return rows.filter((r) => matchesPartiSearch(r, partyFilter));
   }, [rows, partyFilter]);
 
   const stageSchedules = useMemo(
@@ -255,7 +271,7 @@ export function PartiScheduleModal({
       return;
     }
 
-    const matched = rows.filter((r) => r.parti_no.toLowerCase().includes(q));
+    const matched = rows.filter((r) => matchesPartiSearch(r, val));
     if (matched.length === 0) return;
 
     const hasAnyInCurrentWindow = matched.some((r) => {
@@ -590,8 +606,9 @@ export function PartiScheduleModal({
                 type="text"
                 value={partyFilter}
                 onChange={(e) => handlePartyFilterChange(e.target.value)}
-                placeholder="Parti No..."
-                className="h-7.5 w-28 pl-7 pr-6 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground placeholder:text-muted-foreground outline-none focus:border-indigo-500 font-mono"
+                placeholder="149 veya 149/2"
+                title="Parti veya alt parti ara (örn: 149, 149/2, /2)"
+                className="h-7.5 w-32 pl-7 pr-6 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground placeholder:text-muted-foreground outline-none focus:border-indigo-500 font-mono"
               />
               {partyFilter && (
                 <button

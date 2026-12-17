@@ -541,9 +541,24 @@ export const getPartiReport = async (req: Request, res: Response) => {
 
     const whereClause: any = {};
     if (search && String(search).trim() !== "") {
-      whereClause.parti_no = {
-        [Op.like]: `%${String(search).trim()}%`,
-      };
+      const rawSearch = String(search).trim().replace(/^#/, "").trim();
+      if (rawSearch.includes("/")) {
+        const [rawParti, rawAlt] = rawSearch.split("/");
+        const partiPart = (rawParti || "").trim();
+        const altPart = (rawAlt || "").trim();
+        if (partiPart && altPart) {
+          whereClause.parti_no = partiPart;
+          whereClause.alt_parti = altPart;
+        } else if (partiPart) {
+          whereClause.parti_no = partiPart;
+        } else if (altPart) {
+          whereClause.alt_parti = altPart;
+        }
+      } else if (rawSearch !== "") {
+        whereClause.parti_no = {
+          [Op.like]: `%${rawSearch}%`,
+        };
+      }
     }
 
     const [allLogs, allOperatorRows] = await Promise.all([
