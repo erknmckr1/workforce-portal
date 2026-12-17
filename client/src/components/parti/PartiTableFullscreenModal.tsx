@@ -90,8 +90,8 @@ export function PartiTableFullscreenModal({
     selectedStatusCards.length > 0 || selectedStageCards.length > 0;
 
   return (
-    <div className="fixed inset-0 z-60 bg-background/95 backdrop-blur-md p-2.5 sm:p-4 flex flex-col animate-in fade-in duration-150">
-      <div className="bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0">
+    <div className="fixed inset-0 z-60 bg-background flex flex-col animate-in fade-in duration-150">
+      <div className="bg-card overflow-hidden flex flex-col flex-1 min-h-0">
         {/* Tam Ekran Üst Araç Çubuğu */}
         <div className="px-3.5 sm:px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-muted/20">
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-muted-foreground">
@@ -167,7 +167,8 @@ export function PartiTableFullscreenModal({
                 type="text"
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Parti No ara..."
+                placeholder="149 veya 149/2"
+                title="Parti veya alt parti ara (örn: 149, 149/2, /2)"
                 className="h-7 w-32 sm:w-36 pl-7 pr-6 bg-secondary/80 border border-border rounded-lg text-[11px] font-bold text-foreground placeholder:text-muted-foreground outline-none focus:border-indigo-500 font-mono"
               />
               {search && (

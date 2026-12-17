@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import { format } from "date-fns";
@@ -65,6 +65,55 @@ export default function PartiRaporuPage() {
   const [selectedRow, setSelectedRow] = useState<PartiReportRow | null>(null);
   const [isTableFullscreen, setIsTableFullscreen] = useState(false);
   const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  const enteredBrowserFullscreenRef = useRef(false);
+
+  const openTableFullscreen = () => {
+    setIsTableFullscreen(true);
+    if (
+      typeof document !== "undefined" &&
+      !document.fullscreenElement &&
+      typeof document.documentElement.requestFullscreen === "function"
+    ) {
+      document.documentElement
+        .requestFullscreen()
+        .then(() => {
+          enteredBrowserFullscreenRef.current = true;
+        })
+        .catch(() => {
+          // Tarayıcı tam ekranı reddederse veya desteklemiyorsa standart modal açık kalır
+        });
+    }
+  };
+
+  const closeTableFullscreen = useCallback(() => {
+    setIsTableFullscreen(false);
+    if (
+      typeof document !== "undefined" &&
+      document.fullscreenElement &&
+      enteredBrowserFullscreenRef.current
+    ) {
+      enteredBrowserFullscreenRef.current = false;
+      document.exitFullscreen().catch(() => {});
+    }
+  }, []);
+
+  // Kullanıcı ESC veya tarayıcı butonuyla F11 tam ekrandan çıkarsa modalı da kapat
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && enteredBrowserFullscreenRef.current) {
+        enteredBrowserFullscreenRef.current = false;
+        setIsTableFullscreen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      if (document.fullscreenElement && enteredBrowserFullscreenRef.current) {
+        enteredBrowserFullscreenRef.current = false;
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
   // Kart bazlı çoklu filtreler (tek durum/aşama filtre kaynağı)
   const [selectedStatusCards, setSelectedStatusCards] = useState<CardStatusFilter[]>([]);
   const [selectedStageCards, setSelectedStageCards] = useState<StageKey[]>([]);
@@ -814,7 +863,7 @@ export default function PartiRaporuPage() {
 
             <button
               type="button"
-              onClick={() => setIsTableFullscreen(true)}
+              onClick={openTableFullscreen}
               className="flex items-center gap-1.5 px-2.5 h-7 rounded-lg font-bold text-[11px] uppercase tracking-wider border bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border-indigo-500/25 transition-all cursor-pointer active:scale-95"
               title="Tabloyu Tam Ekran Görüntüle"
             >
@@ -844,7 +893,7 @@ export default function PartiRaporuPage() {
       {/* ========================================================= */}
       <PartiTableFullscreenModal
         open={isTableFullscreen}
-        onClose={() => setIsTableFullscreen(false)}
+        onClose={closeTableFullscreen}
         disableEscapeClose={!!selectedRow}
         rows={paginatedRows}
         totalRowsCount={totalRowsCount}

@@ -15,6 +15,8 @@ import {
   Filter,
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -110,6 +112,63 @@ export function PartiScheduleModal({
   const [partyFilter, setPartyFilter] = useState("");
   const [hoveredBlock, setHoveredBlock] = useState<ScheduleBlock | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(
+    () => typeof document !== "undefined" && !!document.fullscreenElement
+  );
+  const enteredFullscreenHereRef = useRef(false);
+
+  const toggleBrowserFullscreen = useCallback(() => {
+    if (typeof document === "undefined") return;
+    if (document.fullscreenElement) {
+      enteredFullscreenHereRef.current = false;
+      document.exitFullscreen().catch(() => {});
+    } else if (typeof document.documentElement.requestFullscreen === "function") {
+      document.documentElement
+        .requestFullscreen()
+        .then(() => {
+          enteredFullscreenHereRef.current = true;
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    if (
+      typeof document !== "undefined" &&
+      document.fullscreenElement &&
+      enteredFullscreenHereRef.current
+    ) {
+      enteredFullscreenHereRef.current = false;
+      document.exitFullscreen().catch(() => {});
+    }
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const active = !!document.fullscreenElement;
+      setIsBrowserFullscreen(active);
+      if (!active) {
+        enteredFullscreenHereRef.current = false;
+      }
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !open &&
+      typeof document !== "undefined" &&
+      document.fullscreenElement &&
+      enteredFullscreenHereRef.current
+    ) {
+      enteredFullscreenHereRef.current = false;
+      document.exitFullscreen().catch(() => {});
+    }
+  }, [open]);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollAnchorRef = useRef<{ ratio: number; pointerOffsetX: number } | null>(null);
@@ -419,8 +478,20 @@ export function PartiScheduleModal({
   const zoomPercent = Math.round(timeZoom * 100);
 
   return (
-    <div className="fixed inset-0 z-60 bg-background/95 backdrop-blur-md p-2 sm:p-3.5 flex flex-col animate-in fade-in duration-150">
-      <div className="bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col flex-1 min-h-0">
+    <div
+      className={cn(
+        "fixed inset-0 z-60 flex flex-col animate-in fade-in duration-150",
+        isBrowserFullscreen
+          ? "bg-background p-0"
+          : "bg-background/95 backdrop-blur-md p-2 sm:p-3.5"
+      )}
+    >
+      <div
+        className={cn(
+          "bg-card overflow-hidden flex flex-col flex-1 min-h-0",
+          !isBrowserFullscreen && "border border-border rounded-2xl shadow-2xl"
+        )}
+      >
         {/* ========================================================= */}
         {/* 1. ÜST ARAÇ ÇUBUĞU                                         */}
         {/* ========================================================= */}
@@ -621,10 +692,25 @@ export function PartiScheduleModal({
               )}
             </div>
 
+            {/* F11 Tarayıcı Tam Ekran */}
+            <button
+              type="button"
+              onClick={toggleBrowserFullscreen}
+              className={cn(
+                "flex items-center justify-center w-7.5 h-7.5 rounded-lg border transition-all cursor-pointer active:scale-95",
+                isBrowserFullscreen
+                  ? "bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-500"
+                  : "bg-secondary/80 text-foreground border-border hover:bg-secondary"
+              )}
+              title={isBrowserFullscreen ? "Tam Ekrandan Çık" : "Tam Ekran (F11)"}
+            >
+              {isBrowserFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+
             {/* Kapat */}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseModal}
               className="flex items-center gap-1 px-2.5 h-7.5 rounded-lg font-bold text-[11px] uppercase tracking-wider bg-foreground text-background hover:opacity-90 transition-all cursor-pointer active:scale-95"
               title="Çizelgeyi Kapat (ESC)"
             >
