@@ -71,6 +71,7 @@ router.post("/start-process", MesController.startProcessFromSetup);
 
 // Parti Takibi (Batch Logs) Rotaları
 router.get("/parti-logs", MesPartiController.getPartiLogs);
+router.get("/parti-stage-status", MesPartiController.getPartiStageStatus);
 router.get(
   "/parti-report",
   requireAuth,

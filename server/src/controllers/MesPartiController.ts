@@ -2,6 +2,144 @@ import { Request, Response } from "express";
 import { Op } from "sequelize";
 import { MesPartiLog, Operator, PartiActionType, PARTI_ACTION_LABELS } from "../models";
 
+type StageKey = "tambir" | "ct1" | "kurutma" | "eritme";
+
+const STAGE_DEFINITIONS: Array<{ key: StageKey; id: string; label: string }> = [
+  { key: "tambir", id: "1", label: "Tambır" },
+  { key: "ct1", id: "2", label: "Çt1" },
+  { key: "kurutma", id: "3", label: "Kurutma" },
+  { key: "eritme", id: "4", label: "Eritme" },
+];
+
+export interface SubPartyStageState {
+  islemId: string;
+  key: StageKey;
+  label: string;
+  status: "EMPTY" | "IN_PROGRESS" | "COMPLETED";
+  isActive: boolean;
+  isCompleted: boolean;
+  isLocked: boolean;
+  lockedReason: string | null;
+  canStart: boolean;
+  canFinish: boolean;
+  startCount: number;
+  endCount: number;
+}
+
+/**
+ * Belirli bir (parti_no, alt_parti) için 4 aşamanın (Tambır -> Çt1 -> Kurutma -> Eritme)
+ * güncel durumunu ve sıra/buton kilitlerini hesaplar.
+ * - Önceki aşama tamamlanmadan (BİTTİ) sonraki aşama başlatılamaz.
+ * - BAŞLA olmadan BİTİR yapılamaz.
+ * - Zaten aktif (başlamış, bitmemiş) bir aşamaya tekrar BAŞLA yapılamaz.
+ * - Tamamlanmış (BİTTİ) bir aşamaya tekrar BAŞLA yapılabilir (2. tur serbest).
+ * - Eski kayıtlarda önceki aşama olmadan aktif kalmış bir aşama varsa BİTİR'e izin verilir (kilitlenmesin).
+ */
+const computeSubPartyStageStates = async (
+  partiNo: string,
+  altParti: string
+): Promise<Record<string, SubPartyStageState>> => {
+  const logs = await MesPartiLog.findAll({
+    where: {
+      parti_no: partiNo,
+      alt_parti: altParti,
+      action_type: {
+        [Op.in]: [PartiActionType.BASLA, PartiActionType.BITIR],
+      },
+    },
+    attributes: ["id", "islem_id", "action_type", "record_date"],
+    order: [
+      ["record_date", "ASC"],
+      ["id", "ASC"],
+    ],
+    raw: true,
+  });
+
+  const byStage = new Map<string, Array<{ action_type: number }>>();
+  for (const log of logs as unknown as Array<{ islem_id: string; action_type: number }>) {
+    const id = String(log.islem_id).trim();
+    if (!byStage.has(id)) byStage.set(id, []);
+    byStage.get(id)!.push({ action_type: Number(log.action_type) });
+  }
+
+  const result: Record<string, SubPartyStageState> = {};
+  let prevDef: (typeof STAGE_DEFINITIONS)[number] | null = null;
+  let prevState: SubPartyStageState | null = null;
+
+  for (const def of STAGE_DEFINITIONS) {
+    const stageLogs = byStage.get(def.id) || [];
+    const startCount = stageLogs.filter((l) => l.action_type === PartiActionType.BASLA).length;
+    const endCount = stageLogs.filter((l) => l.action_type === PartiActionType.BITIR).length;
+    const lastLog = stageLogs[stageLogs.length - 1] || null;
+
+    const isActive = lastLog !== null && lastLog.action_type === PartiActionType.BASLA;
+    const isCompleted = endCount > 0 && !isActive;
+    const status: SubPartyStageState["status"] = isActive
+      ? "IN_PROGRESS"
+      : isCompleted
+        ? "COMPLETED"
+        : "EMPTY";
+
+    const isLocked = prevDef !== null && prevState !== null && !prevState.isCompleted;
+    const lockedReason =
+      isLocked && prevDef ? `Önce ${prevDef.label} tamamlanmalı` : null;
+
+    const canStart = !isLocked && !isActive;
+    const canFinish = isActive;
+
+    const state: SubPartyStageState = {
+      islemId: def.id,
+      key: def.key,
+      label: def.label,
+      status,
+      isActive,
+      isCompleted,
+      isLocked,
+      lockedReason,
+      canStart,
+      canFinish,
+      startCount,
+      endCount,
+    };
+
+    result[def.id] = state;
+    prevDef = def;
+    prevState = state;
+  }
+
+  return result;
+};
+
+/**
+ * @desc Belirli bir (parti_no, alt_parti) için aşama durumlarını ve kilit bilgilerini döner
+ * @route GET /api/mes/parti-stage-status?parti_no=149&alt_parti=1
+ */
+export const getPartiStageStatus = async (req: Request, res: Response) => {
+  try {
+    const partiNo = String(req.query.parti_no || "").trim();
+    const altParti = String(req.query.alt_parti || "").trim();
+
+    if (!partiNo || !altParti) {
+      return res.status(400).json({
+        message: "parti_no ve alt_parti parametreleri zorunludur.",
+      });
+    }
+
+    const stages = await computeSubPartyStageStates(partiNo, altParti);
+    return res.status(200).json({
+      parti_no: partiNo,
+      alt_parti: altParti,
+      stages,
+    });
+  } catch (error) {
+    console.error("getPartiStageStatus Error:", error);
+    return res.status(500).json({
+      message: "Parti aşama durumu alınırken sunucu hatası oluştu.",
+      error: error instanceof Error ? error.message : "Bilinmeyen hata",
+    });
+  }
+};
+
 /**
  * @desc Yeni bir parti işlemi log kaydı oluşturur (1: BAŞLA, 2: BİTİR vb.)
  * @route POST /api/mes/parti-logs
@@ -92,6 +230,10 @@ export const createPartiLog = async (req: Request, res: Response) => {
     }
 
     // 4. Varsayılan İşlem İsimlendirmesi
+    const cleanPartiNo = String(parti_no).trim();
+    const cleanAltParti = String(alt_parti).trim();
+    const cleanIslemId = String(islem_id).trim();
+
     const defaultLabels: Record<string, string> = {
       "1": "Tambır",
       "2": "Çt1",
@@ -99,13 +241,42 @@ export const createPartiLog = async (req: Request, res: Response) => {
       "4": "Eritme",
     };
     const finalIslemLabel =
-      islem_label || defaultLabels[String(islem_id)] || `İşlem ${islem_id}`;
+      islem_label || defaultLabels[cleanIslemId] || `İşlem ${cleanIslemId}`;
+
+    // 4.5 Sıralı Aşama & Başla/Bitir Doğrulaması (Tambır -> Çt1 -> Kurutma -> Eritme)
+    if (
+      (numericActionType === PartiActionType.BASLA ||
+        numericActionType === PartiActionType.BITIR) &&
+      defaultLabels[cleanIslemId]
+    ) {
+      const stageStates = await computeSubPartyStageStates(cleanPartiNo, cleanAltParti);
+      const currentStage = stageStates[cleanIslemId];
+
+      if (numericActionType === PartiActionType.BASLA) {
+        if (currentStage.isActive) {
+          return res.status(400).json({
+            message: `${cleanPartiNo} / ${cleanAltParti} - ${currentStage.label} zaten aktif (başlamış). Önce bitiriniz.`,
+          });
+        }
+        if (currentStage.isLocked) {
+          return res.status(400).json({
+            message: `${cleanPartiNo} / ${cleanAltParti} için ${currentStage.label} başlatılamaz. ${currentStage.lockedReason}.`,
+          });
+        }
+      } else if (numericActionType === PartiActionType.BITIR) {
+        if (!currentStage.isActive) {
+          return res.status(400).json({
+            message: `${cleanPartiNo} / ${cleanAltParti} - ${currentStage.label} başlatılmadan bitirilemez.`,
+          });
+        }
+      }
+    }
 
     // 5. Veritabanına Kayıt
     const newLog = await MesPartiLog.create({
-      parti_no: String(parti_no).trim(),
-      alt_parti: String(alt_parti).trim(),
-      islem_id: String(islem_id).trim(),
+      parti_no: cleanPartiNo,
+      alt_parti: cleanAltParti,
+      islem_id: cleanIslemId,
       islem_label: finalIslemLabel,
       action_type: numericActionType,
       action_label: finalActionLabel,
@@ -230,8 +401,6 @@ export const deletePartiLog = async (req: Request, res: Response) => {
   }
 };
 
-type StageKey = "tambir" | "ct1" | "kurutma" | "eritme";
-
 interface RawLogEntry {
   id: number;
   action_type: number;
@@ -255,13 +424,6 @@ interface StageCell {
   anomalyReason: string | null;
   logs: RawLogEntry[];
 }
-
-const STAGE_DEFINITIONS: Array<{ key: StageKey; id: string; label: string }> = [
-  { key: "tambir", id: "1", label: "Tambır" },
-  { key: "ct1", id: "2", label: "Çt1" },
-  { key: "kurutma", id: "3", label: "Kurutma" },
-  { key: "eritme", id: "4", label: "Eritme" },
-];
 
 const buildStageCell = (
   islemId: string,

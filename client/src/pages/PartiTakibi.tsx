@@ -9,6 +9,9 @@ import {
   Activity,
   Clock,
   Scan,
+  Lock,
+  CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import apiClient from "@/lib/api";
@@ -16,6 +19,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import DataTable, { type DataTableColumn } from "@/components/common/DataTable";
 import { STAGES, getStageById } from "@/components/parti/types";
+import { useDebounce } from "@/hooks/useDebounce";
 
 interface OperatorData {
   id_dec: string;
@@ -37,6 +41,27 @@ interface PartiLogItem {
   operator_name: string | null;
   record_date: string;
   createdAt: string;
+}
+
+interface SubPartyStageState {
+  islemId: string;
+  key: string;
+  label: string;
+  status: "EMPTY" | "IN_PROGRESS" | "COMPLETED";
+  isActive: boolean;
+  isCompleted: boolean;
+  isLocked: boolean;
+  lockedReason: string | null;
+  canStart: boolean;
+  canFinish: boolean;
+  startCount: number;
+  endCount: number;
+}
+
+interface PartiStageStatusResponse {
+  parti_no: string;
+  alt_parti: string;
+  stages: Record<string, SubPartyStageState>;
 }
 
 const ISLEMLER = [
@@ -116,6 +141,42 @@ export default function PartiTakibi() {
   const totalCount = logsResponse?.totalCount || 0;
   const totalPages = logsResponse?.totalPages || 1;
 
+  // 1.5 Seçili (parti_no, alt_parti) için aşama durumları & sıra kilitleri
+  const trimmedPartiNo = partiNo.trim();
+  const debouncedPartiNo = useDebounce(trimmedPartiNo, 250);
+  const canQueryStageStatus = !!operator && debouncedPartiNo.length > 0 && altParti.trim().length > 0;
+
+  const {
+    data: stageStatusData,
+    isLoading: isLoadingStageStatus,
+    isFetching: isFetchingStageStatus,
+    isError: isStageStatusError,
+  } = useQuery({
+    queryKey: ["partiStageStatus", debouncedPartiNo, altParti.trim()],
+    queryFn: async () => {
+      const res = await apiClient.get("/mes/parti-stage-status", {
+        params: {
+          parti_no: debouncedPartiNo,
+          alt_parti: altParti.trim(),
+        },
+      });
+      return res.data as PartiStageStatusResponse;
+    },
+    enabled: canQueryStageStatus,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+
+  const isWaitingStageStatus =
+    !!operator &&
+    trimmedPartiNo.length > 0 &&
+    altParti.trim().length > 0 &&
+    (trimmedPartiNo !== debouncedPartiNo || isLoadingStageStatus);
+
+  const stageStates = stageStatusData?.stages;
+  const selectedStageState =
+    selectedIslem && stageStates ? stageStates[selectedIslem] || null : null;
+
   // 2. React Query Mutation: Yeni Kayıt Ekleme
   const createLogMutation = useMutation({
     mutationFn: async (payload: {
@@ -137,14 +198,18 @@ export default function PartiTakibi() {
       } else {
         toast.success(`[BİTTİ] Parti: ${variables.parti_no} / Alt: ${variables.alt_parti} - ${variables.islem_label}`);
       }
-      // Tabloyu tazele ve 1. sayfaya dön
+      // Tabloyu ve aşama durumlarını tazele, 1. sayfaya dön
       queryClient.invalidateQueries({ queryKey: ["partiLogs"] });
+      queryClient.invalidateQueries({ queryKey: ["partiStageStatus"] });
+      queryClient.invalidateQueries({ queryKey: ["parti-report"] });
       setPage(1);
       resetForm(false);
     },
     onError: (error: unknown) => {
       const err = error as { response?: { data?: { message?: string } } };
       toast.error(err?.response?.data?.message || "Kayıt sırasında bir hata oluştu.");
+      // Eşzamanlı başka bir cihazdan kayıt atıldıysa kilit durumunu yenile
+      queryClient.invalidateQueries({ queryKey: ["partiStageStatus"] });
     },
   });
 
@@ -226,6 +291,25 @@ export default function PartiTakibi() {
       return;
     }
 
+    if (selectedStageState) {
+      if (actionType === PARTI_ACTION_TYPES.BASLA) {
+        if (selectedStageState.isActive) {
+          toast.error(`${selectedStageState.label} zaten aktif. Önce bitiriniz.`);
+          return;
+        }
+        if (selectedStageState.isLocked) {
+          toast.error(
+            selectedStageState.lockedReason ||
+              `${selectedStageState.label} için önceki aşama tamamlanmalı.`
+          );
+          return;
+        }
+      } else if (actionType === PARTI_ACTION_TYPES.BITIR && !selectedStageState.isActive) {
+        toast.error(`${selectedStageState.label} başlatılmadan bitirilemez.`);
+        return;
+      }
+    }
+
     const islemObj = ISLEMLER.find((i) => i.id === selectedIslem);
     const islemLabel = islemObj ? islemObj.label : `İşlem ${selectedIslem}`;
     const actionLabel = actionType === PARTI_ACTION_TYPES.BASLA ? "BAŞLADI" : "BİTTİ";
@@ -249,6 +333,16 @@ export default function PartiTakibi() {
     selectedIslem !== null;
 
   const isSubmitting = createLogMutation.isPending;
+  const canStartAction =
+    isFormValid &&
+    !isWaitingStageStatus &&
+    !isSubmitting &&
+    (selectedStageState ? selectedStageState.canStart : isStageStatusError);
+  const canFinishAction =
+    isFormValid &&
+    !isWaitingStageStatus &&
+    !isSubmitting &&
+    (selectedStageState ? selectedStageState.canFinish : isStageStatusError);
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 lg:gap-6 w-full h-full items-start pb-10 xl:pb-0">
@@ -348,7 +442,10 @@ export default function PartiTakibi() {
               {partiNo && (
                 <button
                   type="button"
-                  onClick={() => setPartiNo("")}
+                  onClick={() => {
+                    setPartiNo("");
+                    setSelectedIslem(null);
+                  }}
                   className="text-[9px] xl:text-[11px] font-bold text-muted-foreground hover:text-destructive px-1 py-0.5 cursor-pointer"
                 >
                   Temizle
@@ -368,6 +465,7 @@ export default function PartiTakibi() {
                 onChange={(e) => {
                   const val = e.target.value.replace(/\D/g, "");
                   setPartiNo(val);
+                  setSelectedIslem(null);
                 }}
                 onKeyDown={handlePartiKeyDown}
                 disabled={!operator}
@@ -402,7 +500,10 @@ export default function PartiTakibi() {
                     key={ap}
                     type="button"
                     disabled={isDisabled}
-                    onClick={() => setAltParti(ap)}
+                    onClick={() => {
+                      setAltParti(ap);
+                      setSelectedIslem(null);
+                    }}
                     className={cn(
                       "h-10 xl:h-auto xl:py-4 px-2 rounded-xl border text-center font-black text-sm sm:text-base xl:text-lg uppercase transition-all select-none cursor-pointer flex items-center justify-center active:scale-95 shadow-xs",
                       isDisabled && "opacity-40 cursor-not-allowed pointer-events-none",
@@ -421,10 +522,13 @@ export default function PartiTakibi() {
 
         {/* 4. İŞLEM SEÇİMİ (Tambır, Çt1, Kurutma, Eritme) */}
         <div className="space-y-1 xl:space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] xl:text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[11px] xl:text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
               <Activity size={13} />
-              4. İşlem Seçimi
+              <span>4. İşlem Seçimi</span>
+              {(isWaitingStageStatus || isFetchingStageStatus) && (
+                <Loader2 size={12} className="animate-spin text-muted-foreground" />
+              )}
             </label>
             {selectedIslem && (() => {
               const st = getStageById(selectedIslem);
@@ -444,34 +548,85 @@ export default function PartiTakibi() {
           <div className="grid grid-cols-4 gap-1.5 xl:gap-2.5">
             {STAGES.map((islem) => {
               const isSelected = selectedIslem === islem.id;
-              const isDisabled = !operator || !partiNo.trim() || !altParti.trim();
+              const stageState = stageStates?.[islem.id];
+              const isLocked = !!stageState?.isLocked && !stageState.isActive;
+              const isActive = !!stageState?.isActive;
+              const isCompleted = !!stageState?.isCompleted;
+              const isBaseDisabled =
+                !operator || !trimmedPartiNo || !altParti.trim() || isWaitingStageStatus;
+              const isDisabled = isBaseDisabled || isLocked;
 
               return (
                 <button
                   key={islem.id}
                   type="button"
                   disabled={isDisabled}
+                  title={isLocked && stageState?.lockedReason ? stageState.lockedReason : undefined}
                   onClick={() => setSelectedIslem(islem.id)}
                   className={cn(
-                    "h-10 xl:h-auto xl:py-4 px-1.5 rounded-xl border text-center font-black text-[11px] sm:text-xs xl:text-sm uppercase transition-all select-none cursor-pointer flex xl:flex-col items-center justify-center gap-1 xl:gap-1 active:scale-95 shadow-xs",
-                    isDisabled && "opacity-40 cursor-not-allowed pointer-events-none",
-                    isSelected ? islem.buttonSelected : islem.buttonIdle
+                    "min-h-12 xl:min-h-20 py-1.5 xl:py-3 px-1.5 rounded-xl border text-center font-black text-[11px] sm:text-xs xl:text-sm uppercase transition-all select-none flex flex-col items-center justify-center gap-0.5 xl:gap-1 shadow-xs",
+                    isBaseDisabled && "opacity-40 cursor-not-allowed pointer-events-none",
+                    !isBaseDisabled && isLocked &&
+                      "bg-muted/50 border-dashed border-border text-muted-foreground/60 cursor-not-allowed",
+                    !isDisabled && "cursor-pointer active:scale-95",
+                    !isLocked && (isSelected ? islem.buttonSelected : islem.buttonIdle)
                   )}
                 >
-                  <span className="flex items-center gap-1 text-[10px] xl:text-xs font-mono opacity-80">
-                    <span
-                      className={cn(
-                        "w-1.5 h-1.5 rounded-full",
-                        isSelected ? "bg-white" : islem.dotBg
-                      )}
-                    />
+                  <span className="flex items-center gap-1 text-[9px] xl:text-[11px] font-mono opacity-80">
+                    {isLocked ? (
+                      <Lock size={10} />
+                    ) : isCompleted ? (
+                      <CheckCircle2 size={10} className={isSelected ? "text-white" : "text-emerald-600 dark:text-emerald-400"} />
+                    ) : (
+                      <span
+                        className={cn(
+                          "w-1.5 h-1.5 rounded-full",
+                          isSelected ? "bg-white" : islem.dotBg
+                        )}
+                      />
+                    )}
                     #{islem.id}
                   </span>
-                  <span className="truncate">{islem.label}</span>
+                  <span className="truncate max-w-full">{islem.label}</span>
+                  {stageState && !isBaseDisabled && (
+                    <span
+                      className={cn(
+                        "text-[8px] xl:text-[10px] font-bold px-1.5 py-0.2 rounded-full leading-tight",
+                        isLocked && "text-muted-foreground/70",
+                        isActive &&
+                          (isSelected
+                            ? "bg-white/20 text-white"
+                            : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"),
+                        isCompleted &&
+                          (isSelected
+                            ? "bg-white/20 text-white"
+                            : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"),
+                        !isLocked && !isActive && !isCompleted && "opacity-0 select-none"
+                      )}
+                    >
+                      {isLocked ? "Kilitli" : isActive ? "Aktif" : isCompleted ? "Bitti" : "."}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
+
+          {/* Seçili aşama durum ipucu */}
+          {selectedStageState && !isWaitingStageStatus && (
+            <p className="text-[10px] xl:text-xs font-semibold text-muted-foreground pt-0.5">
+              {selectedStageState.isActive
+                ? `${selectedStageState.label} şu an aktif — tamamlamak için BİTİR'e basın.`
+                : selectedStageState.isCompleted
+                  ? `${selectedStageState.label} daha önce tamamlandı — gerekirse tekrar başlatabilirsiniz.`
+                  : `${selectedStageState.label} başlatmaya hazır — BAŞLA butonuna basın.`}
+            </p>
+          )}
+          {isStageStatusError && !isWaitingStageStatus && canQueryStageStatus && (
+            <p className="text-[10px] xl:text-xs font-semibold text-amber-600 dark:text-amber-400 pt-0.5">
+              Aşama durumu şu an alınamadı; kayıt sırasında sunucu sıra kontrolü yapacaktır.
+            </p>
+          )}
         </div>
 
         {/* 5. OPERASYON BUTONLARI (BAŞLA / BİTİR) */}
@@ -479,10 +634,10 @@ export default function PartiTakibi() {
           {/* BAŞLA BUTONU (Solid Green) */}
           <button
             onClick={() => handleOperationSubmit(PARTI_ACTION_TYPES.BASLA)}
-            disabled={!isFormValid || isSubmitting}
+            disabled={!canStartAction}
             className={cn(
               "flex-1 py-3 xl:py-5 px-3 rounded-xl font-black text-sm sm:text-base xl:text-lg uppercase tracking-wider flex items-center justify-center gap-1.5 xl:gap-2.5 transition-all select-none shadow-md",
-              isFormValid && !isSubmitting
+              canStartAction
                 ? "bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer active:scale-95 shadow-emerald-950/20"
                 : "bg-secondary text-muted-foreground/40 border border-border cursor-not-allowed"
             )}
@@ -494,10 +649,10 @@ export default function PartiTakibi() {
           {/* BİTİR BUTONU (Solid Red) */}
           <button
             onClick={() => handleOperationSubmit(PARTI_ACTION_TYPES.BITIR)}
-            disabled={!isFormValid || isSubmitting}
+            disabled={!canFinishAction}
             className={cn(
               "flex-1 py-3 xl:py-5 px-3 rounded-xl font-black text-sm sm:text-base xl:text-lg uppercase tracking-wider flex items-center justify-center gap-1.5 xl:gap-2.5 transition-all select-none shadow-md",
-              isFormValid && !isSubmitting
+              canFinishAction
                 ? "bg-red-600 hover:bg-red-500 text-white cursor-pointer active:scale-95 shadow-red-950/20"
                 : "bg-secondary text-muted-foreground/40 border border-border cursor-not-allowed"
             )}
