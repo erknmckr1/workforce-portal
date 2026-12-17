@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { standardLogin, checkAuth, logout } from "../controllers/authController";
+import { standardLogin, checkAuth, logout, getDashboardShortcuts, updateDashboardShortcuts } from "../controllers/authController";
 import { requestPasswordReset, getResetRequests, handleResetRequest } from "../controllers/passwordResetController";
 import { requireAuth } from "../middlewares/authMiddleware";
 
@@ -13,6 +13,10 @@ router.get("/check", checkAuth);
 
 // Çıkış yapma
 router.post("/logout", logout);
+
+// Kullanıcı dashboard hızlı kısayolları (2 slot, DB kalıcı)
+router.get("/dashboard-shortcuts", requireAuth, getDashboardShortcuts);
+router.put("/dashboard-shortcuts", requireAuth, updateDashboardShortcuts);
 
 // --- Şifre Sıfırlama ---
 // 1. Personel talep gönderir (Public)

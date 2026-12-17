@@ -233,5 +233,19 @@ export const ensureApplicationSchema = async () => {
   } catch (err) {
     console.error("visitor_contacts sync error:", err);
   }
+
+  // Operator dashboard shortcuts column migration
+  try {
+    const operatorCols = await queryInterface.describeTable("operator_table");
+    if (!operatorCols["dashboard_shortcuts"]) {
+      await queryInterface.addColumn("operator_table", "dashboard_shortcuts", {
+        type: DataTypes.STRING(500),
+        allowNull: true,
+      });
+      console.log("Schema updated: operator_table.dashboard_shortcuts");
+    }
+  } catch (err) {
+    console.error("operator_table.dashboard_shortcuts migration error:", err);
+  }
 };
 

@@ -25,6 +25,7 @@ import apiClient from "@/lib/api";
 import { useFoodMenu } from "@/hooks/useFoodMenu";
 import { hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import QuickShortcutsWidget from "@/components/dashboard/QuickShortcutsWidget";
 
 interface CalendarEvent {
   id: number;
@@ -510,30 +511,57 @@ export default function Dashboard() {
     },
   });
 
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting =
+    hour < 12 ? "Günaydın" : hour < 18 ? "İyi günler" : "İyi akşamlar";
+  const todayFormatted = format(now, "d MMMM yyyy, EEEE", { locale: tr });
+  const initials = `${user?.name?.[0] || ""}${user?.surname?.[0] || ""}`
+    .trim()
+    .toUpperCase() || "P";
+  const displayName = (user?.name || "").trim();
+
   return (
-    <div className="flex flex-col h-full lg:h-[calc(100vh-160px)] gap-6 animate-in fade-in slide-in-from-bottom-2 duration-500 lg:overflow-hidden">
+    <div className="flex flex-col gap-5 pb-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
       {/* ÜST BÖLÜM: Sabit Kalacak Kısım */}
-      <div className="flex flex-col gap-6 shrink-0">
-        <div className="flex items-center gap-4">
-          {user?.photo_url && (
-            <div className="w-16 h-16 shrink-0 rounded-[1.5rem] bg-muted border-2 border-primary/20 overflow-hidden shadow-lg shadow-primary/10">
+      <div className="flex flex-col gap-4 shrink-0">
+        <div className="flex items-center gap-3.5 rounded-2xl bg-card border border-border px-4 py-3.5 shadow-sm">
+          {user?.photo_url ? (
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-muted border border-primary/20 overflow-hidden shadow-sm">
               <img
                 src={`${apiClient.defaults.baseURL?.replace("/api", "")}/photos/${user.photo_url}`}
                 alt="Profil"
                 className="w-full h-full object-cover"
               />
             </div>
+          ) : (
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-black text-sm tracking-tight shadow-sm">
+              {initials}
+            </div>
           )}
           <PageHeader
             title="Portal Özeti"
             description={
-              <>
-                Merhaba{" "}
-                <span className="text-primary font-bold mx-1">
-                  {user?.name}
-                </span>
+              <span className="normal-case tracking-normal font-medium text-xs text-muted-foreground">
+                {greeting}{" "}
+                <strong className="font-bold text-foreground">
+                  {displayName}
+                </strong>
                 , bugün her şey yolunda görünüyor.
-              </>
+              </span>
+            }
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {user?.department && (
+                  <span className="px-2.5 py-1 rounded-lg bg-muted text-muted-foreground text-[11px] font-bold">
+                    {user.department}
+                  </span>
+                )}
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-muted/60 border border-border text-xs font-bold text-foreground capitalize">
+                  <CalendarDays size={14} className="text-primary shrink-0" />
+                  <span>{todayFormatted}</span>
+                </div>
+              </div>
             }
           />
         </div>
@@ -619,26 +647,22 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* ALT BÖLÜM: İçerik / Grafikler (MOBİLDE SCROLL, DESKTOPTA SABİT) */}
-      <div className="flex-1 min-h-0 pb-6 overflow-y-auto lg:overflow-visible custom-scrollbar">
-        <div className="grid grid-cols-1 lg:grid-cols-3 lg:grid-rows-2 gap-4 h-auto lg:h-full">
-          {/* Üst Satır: Aktivite (2) + Etkinlikler (1) */}
-          <div className="lg:col-span-2 min-h-[300px] lg:h-full rounded-2xl bg-card border border-border flex items-center justify-center border-dashed">
-            <span className="text-muted-foreground font-bold italic opacity-30 text-sm">
-              Aktivite Akışı Grafiği Yakında...
-            </span>
-          </div>
-          <div className="min-h-[400px] lg:h-full">
-            <UpcomingEventsWidget />
-          </div>
+      {/* ALT BÖLÜM: İçerik / Widget'lar (Üst üste binmeden ekran boyutuna uyumlu) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Üst Satır: Kişisel Hızlı Kısayollar (2) + Etkinlikler (1) */}
+        <div className="lg:col-span-2 min-h-[240px] lg:h-[260px] min-w-0">
+          <QuickShortcutsWidget />
+        </div>
+        <div className="h-[260px] min-w-0">
+          <UpcomingEventsWidget />
+        </div>
 
-          {/* Alt Satır: Yemek Menüsü (2) + Döviz (1) */}
-          <div className="lg:col-span-2 min-h-[300px] lg:h-full">
-            <TodaysMenuWidget />
-          </div>
-          <div className="min-h-[400px] lg:h-full">
-            <CurrencyWidget />
-          </div>
+        {/* Alt Satır: Yemek Menüsü (2) + Döviz (1) */}
+        <div className="lg:col-span-2 min-h-[260px] lg:h-[320px] min-w-0">
+          <TodaysMenuWidget />
+        </div>
+        <div className="h-[320px] min-w-0">
+          <CurrencyWidget />
         </div>
       </div>
     </div>

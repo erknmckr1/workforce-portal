@@ -149,3 +149,73 @@ export const logout = (req: Request, res: Response): any => {
     });
     return res.status(200).json({ message: "Başarıyla çıkış yapıldı." });
 };
+
+const parseShortcutSlots = (raw?: string | null): [string | null, string | null] => {
+    if (!raw) return [null, null];
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            const s0 = typeof parsed[0] === "string" && parsed[0].trim() ? parsed[0].trim() : null;
+            const s1 = typeof parsed[1] === "string" && parsed[1].trim() ? parsed[1].trim() : null;
+            return [s0, s1];
+        }
+    } catch {
+        // ignore invalid JSON
+    }
+    return [null, null];
+};
+
+// Kullanıcının /panel hızlı kısayollarını getir (2 slot)
+export const getDashboardShortcuts = async (req: Request, res: Response): Promise<any> => {
+    try {
+        const userId = req.user?.id_dec;
+        if (!userId) return res.status(401).json({ message: "Oturum bulunamadı." });
+
+        const operator = await Operator.findByPk(userId, {
+            attributes: ["id_dec", "dashboard_shortcuts"],
+        });
+        if (!operator) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+
+        return res.status(200).json({
+            success: true,
+            data: parseShortcutSlots(operator.dashboard_shortcuts),
+        });
+    } catch (error) {
+        console.error("getDashboardShortcuts error:", error);
+        return res.status(500).json({ message: "Kısayollar alınırken hata oluştu." });
+    }
+};
+
+// Kullanıcının /panel hızlı kısayollarını kaydet (2 slot)
+export const updateDashboardShortcuts = async (req: Request, res: Response): Promise<any> => {
+    try {
+        const userId = req.user?.id_dec;
+        if (!userId) return res.status(401).json({ message: "Oturum bulunamadı." });
+
+        const rawSlots = req.body?.shortcuts;
+        if (!Array.isArray(rawSlots) || rawSlots.length > 2) {
+            return res.status(400).json({ message: "En fazla 2 kısayol slotu gönderilebilir." });
+        }
+
+        const sanitized: [string | null, string | null] = [
+            typeof rawSlots[0] === "string" && rawSlots[0].trim() ? rawSlots[0].trim().slice(0, 80) : null,
+            typeof rawSlots[1] === "string" && rawSlots[1].trim() ? rawSlots[1].trim().slice(0, 80) : null,
+        ];
+
+        const operator = await Operator.findByPk(userId);
+        if (!operator) return res.status(404).json({ message: "Kullanıcı bulunamadı." });
+
+        await operator.update({
+            dashboard_shortcuts: JSON.stringify(sanitized),
+        });
+
+        return res.status(200).json({
+            success: true,
+            data: sanitized,
+            message: "Hızlı kısayollarınız kaydedildi.",
+        });
+    } catch (error) {
+        console.error("updateDashboardShortcuts error:", error);
+        return res.status(500).json({ message: "Kısayollar kaydedilirken hata oluştu." });
+    }
+};

@@ -25,6 +25,7 @@ export class Operator extends Model {
     public photo_url?: string;
     public is_active!: number;
     public external_id?: number;
+    public dashboard_shortcuts?: string | null;
     public Department?: any; // İlişkili departman verisi için
 }
 
@@ -53,6 +54,7 @@ Operator.init(
         photo_url: { type: DataTypes.STRING(255), allowNull: true },
         is_active: { type: DataTypes.INTEGER, defaultValue: 1 },
         external_id: { type: DataTypes.INTEGER, allowNull: true },
+        dashboard_shortcuts: { type: DataTypes.STRING(500), allowNull: true },
     },
     { 
         sequelize, 
