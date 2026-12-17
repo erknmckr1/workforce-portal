@@ -56,6 +56,25 @@ const ZOOM_STEP_FACTOR = 1.2;
 const clampZoom = (z: number) =>
   Math.round(Math.min(MAX_TIME_ZOOM, Math.max(MIN_TIME_ZOOM, z)) * 100) / 100;
 
+interface DailyConnector {
+  id: string;
+  partiNo: string;
+  altParti: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  c1x: number;
+  c2x: number;
+  textColorClass: string;
+}
+
+const extractTextColorClasses = (chipBg: string): string =>
+  chipBg
+    .split(/\s+/)
+    .filter((cls) => cls.startsWith("text-") || cls.includes(":text-"))
+    .join(" ");
+
 export function PartiScheduleModal({
   open,
   onClose,
@@ -77,6 +96,13 @@ export function PartiScheduleModal({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollAnchorRef = useRef<{ ratio: number; pointerOffsetX: number } | null>(null);
+  const dailyMatrixRef = useRef<HTMLDivElement | null>(null);
+  const dailyCardElsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [dailyOverlay, setDailyOverlay] = useState<{
+    width: number;
+    height: number;
+    items: DailyConnector[];
+  }>({ width: 0, height: 0, items: [] });
 
   const applyTimeZoom = useCallback(
     (nextZoomRaw: number, clientX?: number) => {
@@ -261,6 +287,88 @@ export function PartiScheduleModal({
     }
     return maxMs > 0 ? getTrDayStartMs(maxMs) : null;
   }, [filteredRows, rows]);
+
+  // Günlük Kartlar görünümünde aynı proses içinde ertesi güne sarkan işlemler için yumuşak SVG okları ölç
+  useEffect(() => {
+    if (!open || viewMode !== "DAILY" || !stageSchedules) return;
+    const wrapper = dailyMatrixRef.current;
+    if (!wrapper) return;
+
+    const measure = () => {
+      const wrapRect = wrapper.getBoundingClientRect();
+      const width = wrapper.scrollWidth;
+      const height = wrapper.scrollHeight;
+      const items: DailyConnector[] = [];
+
+      for (const st of STAGES) {
+        const blocks = stageSchedules[st.key].blocks;
+        for (let i = 0; i < dayColumns.length - 1; i++) {
+          const day = dayColumns[i];
+          const nextDay = dayColumns[i + 1];
+
+          // Sadece aynı proses satırında day -> nextDay sınırını aşan aynı işlemi eşle
+          const crossing = blocks.filter(
+            (b) =>
+              b.startMs < day.endMs &&
+              b.endMs > day.endMs &&
+              b.startMs < nextDay.endMs &&
+              b.endMs > nextDay.startMs
+          );
+
+          crossing.forEach((blk, idx) => {
+            const fromEl = dailyCardElsRef.current.get(`${st.key}::${blk.id}::${day.key}`);
+            const toEl = dailyCardElsRef.current.get(`${st.key}::${blk.id}::${nextDay.key}`);
+            if (!fromEl || !toEl) return;
+
+            const fromRect = fromEl.getBoundingClientRect();
+            const toRect = toEl.getBoundingClientRect();
+
+            const x1 = fromRect.right - wrapRect.left;
+            const y1 = fromRect.top + fromRect.height / 2 - wrapRect.top;
+            const x2 = toRect.left - wrapRect.left - 2.5;
+            const y2 = toRect.top + toRect.height / 2 - wrapRect.top;
+            const dx = Math.max(6, x2 - x1);
+
+            // Aynı gün sınırından birden fazla işlem geçiyorsa çizgileri hafifçe ayır
+            const spread =
+              crossing.length > 1
+                ? Math.max(-6, Math.min(6, (idx - (crossing.length - 1) / 2) * 4))
+                : 0;
+
+            const c1x = x1 + dx * 0.62 + spread;
+            const c2x = x2 - dx * 0.62 + spread;
+            const activeColor = colorMode === "PROCESS" ? blk.stageColor : blk.partyColor;
+
+            items.push({
+              id: `${st.key}::${blk.id}::${day.key}->${nextDay.key}`,
+              partiNo: blk.partiNo,
+              altParti: blk.altParti,
+              x1,
+              y1,
+              x2,
+              y2,
+              c1x,
+              c2x,
+              textColorClass: extractTextColorClasses(activeColor.chipBg),
+            });
+          });
+        }
+      }
+
+      setDailyOverlay({ width, height, items });
+    };
+
+    const rafId = window.requestAnimationFrame(measure);
+    const observer = new ResizeObserver(() => {
+      window.requestAnimationFrame(measure);
+    });
+    observer.observe(wrapper);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [open, viewMode, stageSchedules, dayColumns, colorMode]);
 
   if (!open || !stageSchedules) return null;
 
@@ -838,7 +946,68 @@ export function PartiScheduleModal({
             </div>
           ) : (
             /* -------------------- GÜNLÜK KARTLAR MATRİSİ -------------------- */
-            <table className="w-full border-collapse text-xs">
+            <div ref={dailyMatrixRef} className="relative w-max min-w-full">
+              {dailyOverlay.items.length > 0 && (
+                <svg
+                  aria-hidden="true"
+                  width={dailyOverlay.width}
+                  height={dailyOverlay.height}
+                  className="pointer-events-none absolute inset-0 z-10 overflow-visible"
+                >
+                  {dailyOverlay.items.map((conn) => {
+                    const isExactSubParty =
+                      highlightedSubPartyKey === `${conn.partiNo}::${conn.altParti}`;
+                    const isSamePartyOtherSub =
+                      highlightedParty === conn.partiNo && !isExactSubParty;
+                    const isDimmed =
+                      highlightedParty !== null && highlightedParty !== conn.partiNo;
+
+                    const curvePath = `M ${conn.x1} ${conn.y1} C ${conn.c1x} ${conn.y1}, ${conn.c2x} ${conn.y2}, ${conn.x2} ${conn.y2}`;
+                    const chevronPath = `M ${conn.x2 - 5} ${conn.y2 - 3.5} Q ${conn.x2 - 0.8} ${conn.y2 - 0.4} ${conn.x2} ${conn.y2} Q ${conn.x2 - 0.8} ${conn.y2 + 0.4} ${conn.x2 - 5} ${conn.y2 + 3.5}`;
+
+                    return (
+                      <g
+                        key={conn.id}
+                        className={cn(
+                          "transition-opacity duration-150",
+                          conn.textColorClass,
+                          isExactSubParty
+                            ? "opacity-95"
+                            : isSamePartyOtherSub
+                            ? "opacity-65"
+                            : isDimmed
+                            ? "opacity-10"
+                            : "opacity-45"
+                        )}
+                      >
+                        <circle
+                          cx={conn.x1}
+                          cy={conn.y1}
+                          r={isExactSubParty ? 2.6 : 1.9}
+                          fill="currentColor"
+                        />
+                        <path
+                          d={curvePath}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={isExactSubParty ? 2.4 : 1.6}
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={chevronPath}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={isExactSubParty ? 2.2 : 1.6}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    );
+                  })}
+                </svg>
+              )}
+
+              <table className="w-full border-collapse text-xs">
               <thead className="sticky top-0 z-30 shadow-xs">
                 <tr>
                   <th className="sticky left-0 z-40 w-40 min-w-40 max-w-40 bg-card border-b border-r-2 border-border px-3 py-2.5 text-left font-black uppercase tracking-wider text-foreground">
@@ -902,7 +1071,10 @@ export function PartiScheduleModal({
                         </div>
                       </td>
 
-                      {dayColumns.map((day) => {
+                      {dayColumns.map((day, dayIdx) => {
+                        const prevDay = dayIdx > 0 ? dayColumns[dayIdx - 1] : null;
+                        const nextDay =
+                          dayIdx < dayColumns.length - 1 ? dayColumns[dayIdx + 1] : null;
                         const dayBlocks = sched.blocks.filter(
                           (b) => b.endMs > day.startMs && b.startMs < day.endMs
                         );
@@ -911,7 +1083,7 @@ export function PartiScheduleModal({
                           <td
                             key={day.key}
                             className={cn(
-                              "border-r border-border last:border-r-0 p-2 align-top",
+                              "border-r border-border last:border-r-0 px-3.5 py-2 align-top",
                               st.cellBg,
                               day.isToday && "ring-1 ring-inset ring-indigo-500/20"
                             )}
@@ -931,17 +1103,29 @@ export function PartiScheduleModal({
                                     highlightedParty !== null && highlightedParty !== blk.partiNo;
                                   const activeColor =
                                     colorMode === "PROCESS" ? blk.stageColor : blk.partyColor;
+                                  const continuesBefore = blk.startMs < day.startMs;
+                                  const continuesAfter = blk.endMs > day.endMs;
+                                  const cardRefKey = `${st.key}::${blk.id}::${day.key}`;
                                   return (
                                     <button
                                       key={`${blk.id}-${day.key}`}
+                                      ref={(el) => {
+                                        if (el) {
+                                          dailyCardElsRef.current.set(cardRefKey, el);
+                                        } else {
+                                          dailyCardElsRef.current.delete(cardRefKey);
+                                        }
+                                      }}
                                       type="button"
                                       onMouseEnter={() => setHoveredBlock(blk)}
                                       onMouseLeave={() => setHoveredBlock(null)}
                                       onClick={() => onRowClick(blk.row)}
                                       className={cn(
                                         "w-full text-left p-2 rounded-xl border transition-all cursor-pointer flex flex-col gap-0.5 bg-card/90 hover:shadow-xs",
+                                        continuesBefore && "rounded-l-md",
+                                        continuesAfter && "rounded-r-md",
                                         activeColor.chipBg,
-                                        isExactSubParty && "ring-2 ring-foreground scale-[1.02] shadow-sm",
+                                        isExactSubParty && "ring-2 ring-foreground scale-[1.01] shadow-sm",
                                         isSamePartyOtherSub && "opacity-75 ring-1 ring-foreground/40",
                                         isDimmed && "opacity-20"
                                       )}
@@ -970,9 +1154,20 @@ export function PartiScheduleModal({
                                             ? "..."
                                             : "Yok"}
                                         </span>
-                                        {blk.hasAnomaly && (
-                                          <AlertTriangle size={11} className="text-amber-500 shrink-0" />
-                                        )}
+                                        <span className="inline-flex items-center gap-1 shrink-0">
+                                          {(continuesBefore || continuesAfter) && (
+                                            <span className="text-[9px] font-sans font-bold opacity-80">
+                                              {continuesBefore && continuesAfter
+                                                ? "← Devam →"
+                                                : continuesBefore
+                                                ? `← ${prevDay ? `${prevDay.dayNumber} ${prevDay.monthShort}` : "Dünden"}`
+                                                : `${nextDay ? `${nextDay.dayNumber} ${nextDay.monthShort}` : "Devam"} →`}
+                                            </span>
+                                          )}
+                                          {blk.hasAnomaly && (
+                                            <AlertTriangle size={11} className="text-amber-500 shrink-0" />
+                                          )}
+                                        </span>
                                       </div>
                                     </button>
                                   );
@@ -987,6 +1182,7 @@ export function PartiScheduleModal({
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
 
