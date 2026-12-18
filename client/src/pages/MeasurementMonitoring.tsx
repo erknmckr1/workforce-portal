@@ -208,7 +208,9 @@ export default function MeasurementMonitoring() {
         if (exact) targetLimit = exact;
       }
       const val = Number(row.exit_weight_50cm);
-      return val < targetLimit.lowerLimit || val > targetLimit.upperLimit;
+      const lower = Number(targetLimit.lowerLimit);
+      const upper = Number(targetLimit.upperLimit);
+      return val < lower || val > upper;
     },
     [activeLimit, limits]
   );
@@ -583,7 +585,7 @@ export default function MeasurementMonitoring() {
                   STANDART
                 </div>
                 <div className="text-xs font-bold text-foreground">
-                  {activeLimit.weight_50cm} g
+                  {formatWeight(activeLimit.weight_50cm)}
                 </div>
               </div>
             </div>
@@ -596,7 +598,7 @@ export default function MeasurementMonitoring() {
                   ALT LİMİT
                 </div>
                 <div className="text-xs font-bold text-amber-500">
-                  {activeLimit.lowerLimit} g
+                  {formatWeight(activeLimit.lowerLimit)}
                 </div>
               </div>
             </div>
@@ -609,7 +611,7 @@ export default function MeasurementMonitoring() {
                   ÜST LİMİT
                 </div>
                 <div className="text-xs font-bold text-destructive">
-                  {activeLimit.upperLimit} g
+                  {formatWeight(activeLimit.upperLimit)}
                 </div>
               </div>
             </div>

@@ -1679,13 +1679,32 @@ export const getMeasureLimits = async (req: Request, res: Response) => {
       return res.status(404).json({ message: "Limit bulunamadı." });
     }
 
-    const primary = rows[0];
+    // Tüm limitleri standart gramaj üzerinden ±%5 ve 3 ondalık hane olarak tek kaynaktan hesapla
+    const normalizedRows = rows.map((r) => {
+      const weight = Number(r.weight_50cm);
+      if (Number.isFinite(weight) && weight > 0) {
+        return {
+          materialCode: r.materialCode,
+          weight_50cm: weight,
+          lowerLimit: Number((weight * 0.95).toFixed(3)),
+          upperLimit: Number((weight * 1.05).toFixed(3)),
+        };
+      }
+      return {
+        materialCode: r.materialCode,
+        weight_50cm: Number(r.weight_50cm) || 0,
+        lowerLimit: Number(r.lowerLimit) || 0,
+        upperLimit: Number(r.upperLimit) || 0,
+      };
+    });
+
+    const primary = normalizedRows[0];
     res.json({
       materialCode: primary.materialCode,
       lowerLimit: primary.lowerLimit,
       upperLimit: primary.upperLimit,
       weight_50cm: primary.weight_50cm,
-      variants: rows,
+      variants: normalizedRows,
     });
   } catch (error) {
     console.error("Limit getirilirken hata:", error);
