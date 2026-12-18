@@ -42,6 +42,7 @@ import {
   deleteMilyemRuleApi,
   evaluateMilyemOrders,
   exportMilyemReportToExcel,
+  fetchMilyemDatasetFromApi,
   fetchMilyemDeviationCasesApi,
   fetchMilyemMailConfigApi,
   fetchMilyemMailLogsApi,
@@ -132,10 +133,21 @@ export default function MilyemKontrolPage() {
     ? `${user.name} ${user.surname}`.trim()
     : "Kat Mühendisi";
 
-  // --- STATİK ÖRNEK RAPOR VERİSİ (SAP canlı çekim gelince API'ye dönecek) ---
-  const [dataset, setDataset] = useState<MilyemDataset>(() =>
-    loadMilyemDataset()
-  );
+  // --- CANLI SAP DIŞA AKTARIM VERİSİ (/api/milyem-data · MB51 + ZLABR) ---
+  const [fallbackDataset] = useState<MilyemDataset>(() => loadMilyemDataset());
+  const {
+    data: apiDataset,
+    isLoading: isDatasetLoading,
+    refetch: refetchDataset,
+  } = useQuery({
+    queryKey: ["milyem-dataset"],
+    queryFn: fetchMilyemDatasetFromApi,
+    staleTime: 1000 * 60 * 2,
+    retry: 1,
+  });
+
+  const dataset: MilyemDataset = apiDataset || fallbackDataset;
+
   const [overrides, setOverrides] = useState<
     Record<string, MilyemOrderOverride>
   >(() => loadOrderOverrides());
@@ -1270,7 +1282,6 @@ export default function MilyemKontrolPage() {
 
   const handleResetDemo = useCallback(() => {
     resetAllMilyemDemoData();
-    setDataset(loadMilyemDataset());
     setOverrides({});
     setActionLogs([]);
     setSelectedRowKeys([]);
@@ -1279,9 +1290,10 @@ export default function MilyemKontrolPage() {
     setColorFilter("ALL");
     setColumnFilters({});
     setGlobalFilter("");
+    refetchDataset();
     refetchRules();
-    toast.success("Yerel demo notları ve filtreler sıfırlandı.");
-  }, [refetchRules]);
+    toast.success("Veriler yenilendi ve filtreler sıfırlandı.");
+  }, [refetchDataset, refetchRules]);
 
   const handleExportExcel = useCallback(() => {
     exportMilyemReportToExcel(filteredOrders, dataset.sourceLabel);
@@ -1578,10 +1590,12 @@ export default function MilyemKontrolPage() {
             title="Atölye Günlük Milyem Kontrol Tablosu"
             subtitle={
               readingViewMode === "latest"
-                ? `Toplam ${filteredOrders.length} / ${kpis.totalOrders} sipariş (son ölçüm) · Sütunları sürükleyerek sıralayabilir, başlıklardan filtreleyebilirsiniz`
-                : `Toplam ${filteredOrders.length} / ${kpis.totalMeasurements} ölçüm kaydı (tüm geçmiş) · Sütunları sürükleyerek sıralayabilir, başlıklardan filtreleyebilirsiniz`
+                ? `${dataset.sourceLabel} · ${filteredOrders.length} / ${kpis.totalOrders} sipariş (son ölçüm)`
+                : `${dataset.sourceLabel} · ${filteredOrders.length} / ${kpis.totalMeasurements} ölçüm kaydı (tüm geçmiş)`
             }
             icon={<FlaskConical size={16} className="text-amber-500" />}
+            loading={isDatasetLoading}
+            loadingText="MB51 ve ZLABR verileri yükleniyor..."
             columns={columns}
             data={filteredOrders}
             getRowKey={(o) => o.rowKey}

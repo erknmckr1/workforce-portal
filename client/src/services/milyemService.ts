@@ -105,7 +105,15 @@ export function resetAllMilyemDemoData(): void {
 
 // --- CORE CALCULATION & EVALUATION ENGINE ---
 
-// --- LIVE MSSQL API CLIENT (/api/milyem-rules) ---
+// --- LIVE MSSQL API CLIENT (/api/milyem-rules & /api/milyem-data) ---
+
+export async function fetchMilyemDatasetFromApi(): Promise<MilyemDataset> {
+  const res = await apiClient.get<{
+    success: boolean;
+    data: MilyemDataset;
+  }>("/milyem-data");
+  return res.data.data;
+}
 
 export type MilyemRuleUpsertPayload = {
   materialNo: string;
@@ -490,48 +498,38 @@ export function evaluateMilyemOrders(
 
     const totalQty = mb51Items.reduce((sum, i) => sum + i.qty, 0);
     const totalHasQty = mb51Items.reduce((sum, i) => sum + i.hasQty, 0);
-    const ayarlananMilyem =
-      totalQty !== 0 ? (totalHasQty / totalQty) * 1000 : 0;
+
+    const parsedMeta = extractCaratColorFromMaterial(coois.materialNo);
+    const firstZ = labReadings[0];
+    const isSilverOrder =
+      coois.materialNo.toUpperCase().endsWith("-92G") ||
+      (firstZ?.color || parsedMeta.color).toUpperCase() === "G" ||
+      (labReadings.length > 0 &&
+        labReadings.some((r) => r.goldMilyem === 0 && r.silverMilyem > 0));
+
+    // Altın siparişlerde MB51 Has Değeri / Toplam Miktar * 1000;
+    // Gümüş siparişlerde SAP Has Değerini 0 bıraktığı için SK000001 (1000 ayar gümüş) miktarından hesaplanır.
+    let ayarlananMilyem = 0;
+    if (totalQty !== 0) {
+      if (Math.abs(totalHasQty) > 0.0001) {
+        ayarlananMilyem = (totalHasQty / totalQty) * 1000;
+      } else if (isSilverOrder) {
+        const pureSilverQty = mb51Items
+          .filter(
+            (i) =>
+              i.materialCode.toUpperCase() === "SK000001" ||
+              i.materialDescription.toUpperCase().includes("1000 AYAR")
+          )
+          .reduce((sum, i) => sum + i.qty, 0);
+        ayarlananMilyem =
+          Math.abs(pureSilverQty) > 0.0001
+            ? (pureSilverQty / totalQty) * 1000
+            : 0;
+      }
+    }
 
     const { rule, isCustom } = resolveRuleForMaterial(coois.materialNo, rules);
-    const parsedMeta = extractCaratColorFromMaterial(coois.materialNo);
     const productionDate = mb51Items[0]?.postingDate || "-";
-
-    if (labReadings.length === 0) {
-      rows.push({
-        rowKey: `${coois.orderNo}::pending`,
-        orderNo: coois.orderNo,
-        productionDate,
-        materialNo: coois.materialNo,
-        materialShortText: coois.materialShortText,
-        carat: parsedMeta.carat,
-        color: parsedMeta.color,
-        department: "Atölye",
-        totalQty,
-        totalHasQty,
-        ayarlananMilyem,
-        labMilyem: null,
-        fark: null,
-        evalStatus: "PENDING_LAB",
-        appliedRule: rule,
-        isCustomRule: isCustom,
-        mb51Items,
-        labReadings: [],
-        activeReading: null,
-        readingTag: "",
-        readingIndex: 0,
-        readingTotal: 0,
-        hasMultipleReadings: false,
-        isLatestReading: true,
-        isSuperseded: false,
-        hasResolvedPriorDeviation: false,
-        priorDeviationLab: null,
-        note: override?.note || "",
-        lastMailedAt: override?.lastMailedAt || null,
-        lastAnalysisDate: null,
-      });
-      continue;
-    }
 
     // Ölçümleri analiz tarihine göre kronolojik sırala (aynı tarihte orijinal kayıt sırası korunur)
     const sortedReadings = labReadings
@@ -544,8 +542,58 @@ export function evaluateMilyemOrders(
       })
       .map((entry) => entry.reading);
 
-    const readingEvaluations = sortedReadings.map((reading) => {
-      const labMilyem = reading.goldMilyem;
+    // Altın=0 ve Gümüş=0 olan satırlar (ör. Tekrar=TEKRAR, henüz sonucu girilmemiş) gerçek ölçüm değildir
+    const validReadings = sortedReadings.filter(
+      (r) => r.goldMilyem > 0 || r.silverMilyem > 0
+    );
+
+    if (validReadings.length === 0) {
+      const hasTekrarPlaceholder = sortedReadings.some(
+        (r) =>
+          r.note2.toUpperCase().includes("TEKRAR") ||
+          r.tag.toUpperCase().includes("TEKRAR")
+      );
+      const lastPlaceholder = sortedReadings[sortedReadings.length - 1];
+      rows.push({
+        rowKey: `${coois.orderNo}::pending`,
+        orderNo: coois.orderNo,
+        productionDate,
+        materialNo: coois.materialNo,
+        materialShortText: coois.materialShortText,
+        carat: firstZ?.carat || parsedMeta.carat,
+        color: firstZ?.color || parsedMeta.color,
+        department: firstZ?.department || "Atölye",
+        totalQty,
+        totalHasQty,
+        ayarlananMilyem,
+        labMilyem: null,
+        fark: null,
+        evalStatus: "PENDING_LAB",
+        appliedRule: rule,
+        isCustomRule: isCustom,
+        mb51Items,
+        labReadings: sortedReadings,
+        activeReading: lastPlaceholder || null,
+        readingTag: hasTekrarPlaceholder ? "TEKRAR" : lastPlaceholder?.tag || "",
+        readingIndex: 0,
+        readingTotal: sortedReadings.length,
+        hasMultipleReadings: sortedReadings.length > 1,
+        isLatestReading: true,
+        isSuperseded: false,
+        hasResolvedPriorDeviation: false,
+        priorDeviationLab: null,
+        note: override?.note || "",
+        lastMailedAt: override?.lastMailedAt || null,
+        lastAnalysisDate: lastPlaceholder?.analysisDate || null,
+      });
+      continue;
+    }
+
+    const readingEvaluations = validReadings.map((reading) => {
+      const labMilyem =
+        isSilverOrder && reading.goldMilyem === 0
+          ? reading.silverMilyem
+          : reading.goldMilyem;
       const fark = labMilyem - ayarlananMilyem;
       const evalStatus = evaluateOrderStatus(labMilyem, fark, rule);
       return { reading, labMilyem, fark, evalStatus };
@@ -565,12 +613,17 @@ export function evaluateMilyemOrders(
         isLatestNormal &&
         (evalStatus === "LOW" || evalStatus === "HIGH");
 
+      const combinedTag =
+        reading.tag && reading.note2 && reading.tag.toUpperCase() !== reading.note2.toUpperCase()
+          ? `${reading.tag} · ${reading.note2}`
+          : reading.tag || reading.note2 || "";
+
       rows.push({
         rowKey: `${coois.orderNo}::${reading.id}`,
         orderNo: coois.orderNo,
         productionDate,
-        materialNo: coois.materialNo,
-        materialShortText: coois.materialShortText,
+        materialNo: reading.materialNo || coois.materialNo,
+        materialShortText: reading.materialShortText || coois.materialShortText,
         carat: reading.carat || parsedMeta.carat,
         color: reading.color || parsedMeta.color,
         department: reading.department || "Atölye",
@@ -585,10 +638,10 @@ export function evaluateMilyemOrders(
         mb51Items,
         labReadings: sortedReadings,
         activeReading: reading,
-        readingTag: reading.tag || "",
+        readingTag: combinedTag,
         readingIndex: idx + 1,
-        readingTotal: sortedReadings.length,
-        hasMultipleReadings: sortedReadings.length > 1,
+        readingTotal: validReadings.length,
+        hasMultipleReadings: validReadings.length > 1,
         isLatestReading,
         isSuperseded,
         hasResolvedPriorDeviation: Boolean(
@@ -604,6 +657,15 @@ export function evaluateMilyemOrders(
       });
     });
   }
+
+  // En yeni üretim tarihli siparişler en üstte görünsün
+  rows.sort((a, b) => {
+    const dateCmp = (b.productionDate || "").localeCompare(a.productionDate || "");
+    if (dateCmp !== 0) return dateCmp;
+    const ordCmp = b.orderNo.localeCompare(a.orderNo, undefined, { numeric: true });
+    if (ordCmp !== 0) return ordCmp;
+    return b.readingIndex - a.readingIndex;
+  });
 
   return rows;
 }
@@ -650,6 +712,8 @@ export function getColorLabel(color: string): string {
       return "Beyaz";
     case "K":
       return "Kırmızı";
+    case "G":
+      return "Gümüş";
     default:
       return color || "-";
   }

@@ -20,7 +20,7 @@ export default function MilyemRaporuLayout() {
     <div className="flex flex-col h-screen w-screen min-w-full bg-background overflow-hidden relative">
       <TerminalHeader
         title="Atölye Günlük Milyem Kontrolü"
-        badgeText="FR.KL.76 · 10.12.2025"
+        badgeText="FR.KL.76 · MB51 + ZLABR"
         icon={<FlaskConical size={16} />}
         accentColor="amber"
         backUrl="/reports"
