@@ -11,7 +11,9 @@ import { Switch } from "@/components/ui/switch";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Calendar,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Database,
   Download,
@@ -26,6 +28,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import type {
   MilyemActionLog,
@@ -108,6 +111,60 @@ function formatShortTrDate(iso: string | null | undefined): string {
   const parts = iso.slice(0, 10).split("-");
   if (parts.length !== 3) return iso;
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+type MilyemDateField = "productionDate" | "lastAnalysisDate";
+type MilyemDatePreset = "ALL" | "TODAY" | "YESTERDAY" | "LAST_7" | "LAST_30" | "THIS_MONTH" | "CUSTOM";
+
+function formatLocalYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getDateRangeForPreset(preset: Exclude<MilyemDatePreset, "CUSTOM">): {
+  start: string;
+  end: string;
+} {
+  if (preset === "ALL") return { start: "", end: "" };
+  const today = new Date();
+  const todayStr = formatLocalYmd(today);
+  if (preset === "TODAY") return { start: todayStr, end: todayStr };
+  if (preset === "YESTERDAY") {
+    const y = new Date(today);
+    y.setDate(y.getDate() - 1);
+    const yStr = formatLocalYmd(y);
+    return { start: yStr, end: yStr };
+  }
+  if (preset === "LAST_7") {
+    const s = new Date(today);
+    s.setDate(s.getDate() - 6);
+    return { start: formatLocalYmd(s), end: todayStr };
+  }
+  if (preset === "LAST_30") {
+    const s = new Date(today);
+    s.setDate(s.getDate() - 29);
+    return { start: formatLocalYmd(s), end: todayStr };
+  }
+  const first = new Date(today.getFullYear(), today.getMonth(), 1);
+  return { start: formatLocalYmd(first), end: todayStr };
+}
+
+function detectDatePreset(start: string, end: string): MilyemDatePreset {
+  if (!start && !end) return "ALL";
+  const presets: Array<Exclude<MilyemDatePreset, "ALL" | "CUSTOM">> = [
+    "TODAY",
+    "YESTERDAY",
+    "LAST_7",
+    "LAST_30",
+    "THIS_MONTH",
+  ];
+  for (const p of presets) {
+    const r = getDateRangeForPreset(p);
+    if (r.start === start && r.end === end) return p;
+  }
+  return "CUSTOM";
 }
 
 const EVAL_STATUS_LABEL: Record<MilyemEvalStatus, string> = {
@@ -299,16 +356,76 @@ export default function MilyemKontrolPage() {
   const [readingViewMode, setReadingViewMode] = useState<"latest" | "all">(
     "latest"
   );
-  const [statusFilter, setStatusFilter] = useState<MilyemEvalStatus | "ALL">(
-    "ALL"
-  );
+  const [statusFilters, setStatusFilters] = useState<MilyemEvalStatus[]>([]);
+  const toggleStatusFilter = useCallback((status: MilyemEvalStatus) => {
+    setStatusFilters((prev) =>
+      prev.includes(status)
+        ? prev.filter((s) => s !== status)
+        : [...prev, status]
+    );
+  }, []);
   const [caratFilter, setCaratFilter] = useState<string>("ALL");
   const [colorFilter, setColorFilter] = useState<string>("ALL");
+  const [dateFilterField, setDateFilterField] =
+    useState<MilyemDateField>("productionDate");
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>(
     {}
   );
   const [globalFilter, setGlobalFilter] = useState("");
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+  const [expandedOrderNos, setExpandedOrderNos] = useState<string[]>([]);
+  const toggleExpandOrder = useCallback((orderNo: string) => {
+    setExpandedOrderNos((prev) =>
+      prev.includes(orderNo)
+        ? prev.filter((o) => o !== orderNo)
+        : [...prev, orderNo]
+    );
+  }, []);
+
+  // Üst tarih aralığı çubuğu doğrudan SmartGridTable columnFilters ile senkron çalışır
+  const activeDateRange = useMemo(
+    () => parseDateRangeFilter(columnFilters[dateFilterField]),
+    [columnFilters, dateFilterField]
+  );
+  const activeDatePreset = useMemo(
+    () => detectDatePreset(activeDateRange.start, activeDateRange.end),
+    [activeDateRange.start, activeDateRange.end]
+  );
+
+  const applyDateRange = useCallback(
+    (start: string, end: string, field: MilyemDateField = dateFilterField) => {
+      setColumnFilters((prev) => {
+        const next = { ...prev };
+        if (start || end) {
+          next[field] = `${start}|${end}`;
+        } else {
+          delete next[field];
+        }
+        return next;
+      });
+    },
+    [dateFilterField]
+  );
+
+  const handleDateFieldChange = (nextField: MilyemDateField) => {
+    if (nextField === dateFilterField) return;
+    const prevRaw = columnFilters[dateFilterField];
+    setDateFilterField(nextField);
+    if (prevRaw) {
+      setColumnFilters((prev) => {
+        const next = { ...prev };
+        delete next[dateFilterField];
+        next[nextField] = prevRaw;
+        return next;
+      });
+    }
+  };
+
+  const handleDatePresetChange = (preset: MilyemDatePreset) => {
+    if (preset === "CUSTOM") return;
+    const { start, end } = getDateRangeForPreset(preset);
+    applyDateRange(start, end);
+  };
 
   // --- MODALS ---
   const [detailRowKey, setDetailRowKey] = useState<string | null>(null);
@@ -359,6 +476,23 @@ export default function MilyemKontrolPage() {
       };
     });
   }, [dataset, rules, overrides, deviationCases, mailLogs]);
+
+  // Çoklu ölçüm akordeonu için aynı siparişin tüm değerlendirilmiş ölçümleri (kronolojik)
+  const evaluatedRowsByOrder = useMemo(() => {
+    const map = new Map<string, MilyemEvaluatedOrder[]>();
+    for (const row of evaluatedOrders) {
+      const list = map.get(row.orderNo);
+      if (list) {
+        list.push(row);
+      } else {
+        map.set(row.orderNo, [row]);
+      }
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.readingIndex - b.readingIndex);
+    }
+    return map;
+  }, [evaluatedOrders]);
 
   // --- UNIQUE FILTER OPTIONS ---
   const availableCarats = useMemo(() => {
@@ -492,21 +626,21 @@ export default function MilyemKontrolPage() {
 
   const preFilteredOrders = useMemo(() => {
     return viewModeOrders.filter((o) => {
-      if (statusFilter !== "ALL") {
+      if (statusFilters.length > 0) {
+        if (!statusFilters.includes(o.evalStatus)) return false;
         // Giderilmiş eski sapmalar aktif Standart Altı / Üstü filtresinde gözükmez
         if (
-          (statusFilter === "LOW" || statusFilter === "HIGH") &&
+          (o.evalStatus === "LOW" || o.evalStatus === "HIGH") &&
           o.isSuperseded
         ) {
           return false;
         }
-        if (o.evalStatus !== statusFilter) return false;
       }
       if (caratFilter !== "ALL" && o.carat !== caratFilter) return false;
       if (colorFilter !== "ALL" && o.color !== colorFilter) return false;
       return true;
     });
-  }, [viewModeOrders, statusFilter, caratFilter, colorFilter]);
+  }, [viewModeOrders, statusFilters, caratFilter, colorFilter]);
 
   const columns = useMemo<
     SmartGridColumn<MilyemEvaluatedOrder, MilyemColumnKey>[]
@@ -565,15 +699,51 @@ export default function MilyemKontrolPage() {
       {
         key: "orderNo",
         label: "Sipariş",
-        width: "105px",
+        width: "125px",
         filterValue: (o) => o.orderNo,
         sortValue: (o) => Number(o.orderNo) || o.orderNo,
-        renderCell: (order) => (
-          <div className="flex items-center gap-1 min-w-0 font-mono font-black">
-            <Hash size={10} className="opacity-40 shrink-0" />
-            <span className="truncate">{order.orderNo}</span>
-          </div>
-        ),
+        renderCell: (order) => {
+          const canExpand =
+            readingViewMode === "latest" && order.hasMultipleReadings;
+          const isExpanded =
+            canExpand && expandedOrderNos.includes(order.orderNo);
+          if (canExpand) {
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleExpandOrder(order.orderNo);
+                }}
+                aria-expanded={isExpanded}
+                title={
+                  isExpanded
+                    ? "Ölçüm geçmişini gizle"
+                    : `${order.readingTotal} ölçümü satır altında göster`
+                }
+                className="inline-flex items-center gap-1 min-w-0 font-mono font-black text-left hover:text-amber-600 dark:hover:text-amber-400 transition-colors cursor-pointer"
+              >
+                <ChevronRight
+                  size={13}
+                  className={cn(
+                    "shrink-0 text-amber-600 dark:text-amber-400 transition-transform duration-150",
+                    isExpanded && "rotate-90"
+                  )}
+                />
+                <span className="truncate">{order.orderNo}</span>
+                <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[9px] font-black leading-none shrink-0">
+                  {order.readingTotal}
+                </span>
+              </button>
+            );
+          }
+          return (
+            <div className="flex items-center gap-1 min-w-0 font-mono font-black">
+              <Hash size={10} className="opacity-40 shrink-0" />
+              <span className="truncate">{order.orderNo}</span>
+            </div>
+          );
+        },
       },
       {
         key: "productionDate",
@@ -682,22 +852,63 @@ export default function MilyemKontrolPage() {
       {
         key: "labMilyem",
         label: "Lab Milyem",
-        width: "120px",
+        width: "130px",
         align: "right",
         filterValue: (o) =>
           o.labMilyem !== null ? formatMilyem(o.labMilyem, 1) : "Bekliyor",
         sortValue: (o) => o.labMilyem,
-        renderCell: (order) => (
-          <div className="flex items-center justify-end font-mono font-black text-foreground">
-            {order.labMilyem !== null ? (
-              formatMilyem(order.labMilyem, 1)
-            ) : (
-              <span className="text-amber-600 dark:text-amber-400 text-[11px] font-bold">
-                Bekliyor
+        renderCell: (order) => {
+          const historyRows =
+            readingViewMode === "latest" && order.hasMultipleReadings
+              ? evaluatedRowsByOrder.get(order.orderNo) || []
+              : [];
+          return (
+            <div className="flex flex-col items-end justify-center leading-tight">
+              <span className="font-mono font-black text-foreground">
+                {order.labMilyem !== null ? (
+                  formatMilyem(order.labMilyem, 1)
+                ) : (
+                  <span className="text-amber-600 dark:text-amber-400 text-[11px] font-bold">
+                    Bekliyor
+                  </span>
+                )}
               </span>
-            )}
-          </div>
-        ),
+              {historyRows.length > 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleExpandOrder(order.orderNo);
+                  }}
+                  title={`${historyRows.length} ölçüm geçmişini aç / kapat`}
+                  className="inline-flex items-center gap-0.5 mt-0.5 cursor-pointer hover:opacity-80"
+                >
+                  {historyRows.slice(0, 6).map((hr) => (
+                    <span
+                      key={hr.rowKey}
+                      className={cn(
+                        "w-1.5 h-1.5 rounded-full",
+                        hr.evalStatus === "LOW"
+                          ? "bg-red-500"
+                          : hr.evalStatus === "HIGH"
+                            ? "bg-blue-500"
+                            : hr.evalStatus === "NORMAL"
+                              ? "bg-emerald-500"
+                              : "bg-amber-500",
+                        hr.isSuperseded && "opacity-55"
+                      )}
+                    />
+                  ))}
+                  {historyRows.length > 6 && (
+                    <span className="text-[8px] font-mono font-bold text-muted-foreground ml-0.5">
+                      +{historyRows.length - 6}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        },
       },
       {
         key: "fark",
@@ -841,26 +1052,43 @@ export default function MilyemKontrolPage() {
               </span>
             )}
             {order.hasResolvedPriorDeviation && (
-              <span
-                className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[9px] font-bold leading-none shrink-0"
+              <button
+                type="button"
+                onClick={(e) => {
+                  if (readingViewMode === "latest" && order.hasMultipleReadings) {
+                    e.stopPropagation();
+                    toggleExpandOrder(order.orderNo);
+                  }
+                }}
+                className={cn(
+                  "px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[9px] font-bold leading-none shrink-0",
+                  readingViewMode === "latest" &&
+                    order.hasMultipleReadings &&
+                    "cursor-pointer hover:bg-emerald-500/25"
+                )}
                 title={
                   order.priorDeviationLab !== null
-                    ? `${order.readingTotal} ölçüm · Önceki sapmalı ölçüm (${formatMilyem(order.priorDeviationLab, 1)}) son ölçümle giderildi`
-                    : `${order.readingTotal} ölçüm · Önceki sapma giderildi`
+                    ? `${order.readingTotal} ölçüm · Önceki sapmalı ölçüm (${formatMilyem(order.priorDeviationLab, 1)}) son ölçümle giderildi — tıklayarak açın`
+                    : `${order.readingTotal} ölçüm · Önceki sapma giderildi — tıklayarak açın`
                 }
               >
                 {order.readingTotal} Ölçüm · Giderildi
-              </span>
+              </button>
             )}
             {!order.hasResolvedPriorDeviation &&
               order.hasMultipleReadings &&
               readingViewMode === "latest" && (
-                <span
-                  className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border text-[9px] font-bold leading-none shrink-0"
-                  title={`Bu sipariş için toplam ${order.readingTotal} ZLAB ölçümü var — Detay'dan inceleyin`}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleExpandOrder(order.orderNo);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border border-border text-[9px] font-bold leading-none shrink-0 cursor-pointer transition-colors"
+                  title={`Bu sipariş için toplam ${order.readingTotal} ZLAB ölçümü var — tıklayarak satır altında açın`}
                 >
                   {order.readingTotal} Ölçüm
-                </span>
+                </button>
               )}
             {order.lastMailedAt && (
               <span
@@ -917,7 +1145,17 @@ export default function MilyemKontrolPage() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [preFilteredOrders, selectedRowKeys, rules, overrides, openRuleEditorForOrder, readingViewMode]
+    [
+      preFilteredOrders,
+      selectedRowKeys,
+      rules,
+      overrides,
+      openRuleEditorForOrder,
+      readingViewMode,
+      expandedOrderNos,
+      toggleExpandOrder,
+      evaluatedRowsByOrder,
+    ]
   );
 
   // Excel indirme ve sayaç için aynı SmartGrid filtresini kullan
@@ -1285,7 +1523,8 @@ export default function MilyemKontrolPage() {
     setOverrides({});
     setActionLogs([]);
     setSelectedRowKeys([]);
-    setStatusFilter("ALL");
+    setExpandedOrderNos([]);
+    setStatusFilters([]);
     setCaratFilter("ALL");
     setColorFilter("ALL");
     setColumnFilters({});
@@ -1372,14 +1611,15 @@ export default function MilyemKontrolPage() {
 
   return (
     <div className="flex flex-col gap-2.5 h-full overflow-hidden">
-      {/* KPI KARTLARI (Kompakt, Tarih Filtresine Duyarlı, Tıklanabilir) */}
+      {/* KPI KARTLARI (Kompakt, Tarih Filtresine Duyarlı, Çoklu Seçilebilir) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 shrink-0">
         <button
           type="button"
-          onClick={() => setStatusFilter("ALL")}
+          onClick={() => setStatusFilters([])}
+          title="Tüm durumları göster (seçimi temizle)"
           className={cn(
             "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
-            statusFilter === "ALL"
+            statusFilters.length === 0
               ? "border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/30"
               : "border-border bg-card hover:bg-muted/40"
           )}
@@ -1402,13 +1642,13 @@ export default function MilyemKontrolPage() {
 
         <button
           type="button"
-          onClick={() =>
-            setStatusFilter(statusFilter === "NORMAL" ? "ALL" : "NORMAL")
-          }
+          onClick={() => toggleStatusFilter("NORMAL")}
+          aria-pressed={statusFilters.includes("NORMAL")}
+          title="Normal siparişleri ekle / çıkar (çoklu seçim)"
           className={cn(
             "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
-            statusFilter === "NORMAL"
-              ? "border-emerald-500 bg-emerald-500/10 ring-1 ring-emerald-500/30"
+            statusFilters.includes("NORMAL")
+              ? "border-emerald-500 bg-emerald-500/10 ring-2 ring-emerald-500/40 shadow-xs"
               : "border-border bg-card hover:bg-muted/40"
           )}
         >
@@ -1430,13 +1670,13 @@ export default function MilyemKontrolPage() {
 
         <button
           type="button"
-          onClick={() =>
-            setStatusFilter(statusFilter === "LOW" ? "ALL" : "LOW")
-          }
+          onClick={() => toggleStatusFilter("LOW")}
+          aria-pressed={statusFilters.includes("LOW")}
+          title="Standart Altı siparişleri ekle / çıkar (çoklu seçim)"
           className={cn(
             "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
-            statusFilter === "LOW"
-              ? "border-red-600 bg-red-500/15 ring-1 ring-red-600/40"
+            statusFilters.includes("LOW")
+              ? "border-red-600 bg-red-500/15 ring-2 ring-red-600/45 shadow-xs"
               : "border-red-500/30 bg-red-500/5 hover:bg-red-500/10"
           )}
         >
@@ -1458,13 +1698,13 @@ export default function MilyemKontrolPage() {
 
         <button
           type="button"
-          onClick={() =>
-            setStatusFilter(statusFilter === "HIGH" ? "ALL" : "HIGH")
-          }
+          onClick={() => toggleStatusFilter("HIGH")}
+          aria-pressed={statusFilters.includes("HIGH")}
+          title="Standart Üstü siparişleri ekle / çıkar (çoklu seçim)"
           className={cn(
             "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
-            statusFilter === "HIGH"
-              ? "border-blue-600 bg-blue-500/15 ring-1 ring-blue-600/40"
+            statusFilters.includes("HIGH")
+              ? "border-blue-600 bg-blue-500/15 ring-2 ring-blue-600/45 shadow-xs"
               : "border-blue-500/30 bg-blue-500/5 hover:bg-blue-500/10"
           )}
         >
@@ -1486,15 +1726,13 @@ export default function MilyemKontrolPage() {
 
         <button
           type="button"
-          onClick={() =>
-            setStatusFilter(
-              statusFilter === "PENDING_LAB" ? "ALL" : "PENDING_LAB"
-            )
-          }
+          onClick={() => toggleStatusFilter("PENDING_LAB")}
+          aria-pressed={statusFilters.includes("PENDING_LAB")}
+          title="Analiz Bekleyen siparişleri ekle / çıkar (çoklu seçim)"
           className={cn(
             "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
-            statusFilter === "PENDING_LAB"
-              ? "border-amber-500 bg-amber-500/15 ring-1 ring-amber-500/40"
+            statusFilters.includes("PENDING_LAB")
+              ? "border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/45 shadow-xs"
               : "border-border bg-card hover:bg-muted/40"
           )}
         >
@@ -1550,33 +1788,112 @@ export default function MilyemKontrolPage() {
           </TabsList>
 
           {activeTab === "report" && (
-            <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => setReadingViewMode("latest")}
-                className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
-                  readingViewMode === "latest"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Görünür Tarih Aralığı Filtresi (KPI, tablo, sütun filtresi ve Excel ile senkron) */}
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card px-1.5 py-0.5 text-[11px] shadow-2xs">
+                <Calendar className="w-3.5 h-3.5 text-muted-foreground ml-0.5 shrink-0" />
+                <select
+                  value={dateFilterField}
+                  onChange={(e) =>
+                    handleDateFieldChange(e.target.value as MilyemDateField)
+                  }
+                  className="h-7 bg-card text-[11px] font-bold text-foreground outline-none cursor-pointer pr-0.5 rounded-md"
+                  title="Filtrelenecek tarih alanı"
+                >
+                  <option value="productionDate">Üretim Tar.</option>
+                  <option value="lastAnalysisDate">Analiz Tar.</option>
+                </select>
+                <span className="h-4 w-px bg-border mx-0.5" />
+                <select
+                  value={activeDatePreset}
+                  onChange={(e) =>
+                    handleDatePresetChange(e.target.value as MilyemDatePreset)
+                  }
+                  className="h-7 bg-card text-[11px] font-bold text-foreground outline-none cursor-pointer pr-0.5 rounded-md"
+                  title="Hızlı tarih aralığı"
+                >
+                  <option value="ALL">Tüm Tarihler</option>
+                  <option value="TODAY">Bugün</option>
+                  <option value="YESTERDAY">Dün</option>
+                  <option value="LAST_7">Son 7 Gün</option>
+                  <option value="LAST_30">Son 30 Gün</option>
+                  <option value="THIS_MONTH">Bu Ay</option>
+                  {activeDatePreset === "CUSTOM" && (
+                    <option value="CUSTOM">Özel Aralık</option>
+                  )}
+                </select>
+                <input
+                  type="date"
+                  value={activeDateRange.start}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    const nextEnd =
+                      activeDateRange.end && nextStart && nextStart > activeDateRange.end
+                        ? nextStart
+                        : activeDateRange.end;
+                    applyDateRange(nextStart, nextEnd);
+                  }}
+                  aria-label="Başlangıç tarihi"
+                  className="h-7 px-1.5 rounded-md border border-border/70 bg-muted/40 font-mono text-[11px] font-semibold text-foreground outline-none focus:border-amber-500"
+                />
+                <span className="text-muted-foreground font-bold">–</span>
+                <input
+                  type="date"
+                  value={activeDateRange.end}
+                  onChange={(e) => {
+                    const nextEnd = e.target.value;
+                    const nextStart =
+                      activeDateRange.start && nextEnd && nextEnd < activeDateRange.start
+                        ? nextEnd
+                        : activeDateRange.start;
+                    applyDateRange(nextStart, nextEnd);
+                  }}
+                  aria-label="Bitiş tarihi"
+                  className="h-7 px-1.5 rounded-md border border-border/70 bg-muted/40 font-mono text-[11px] font-semibold text-foreground outline-none focus:border-amber-500"
+                />
+                {(activeDateRange.start || activeDateRange.end) && (
+                  <button
+                    type="button"
+                    onClick={() => applyDateRange("", "")}
+                    title="Tarih filtresini temizle"
+                    className="h-6 w-6 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-muted transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 )}
-                title="Her siparişin yalnızca en son ZLAB ölçümünü gösterir"
-              >
-                Son Ölçüm ({kpis.totalOrders})
-              </button>
-              <button
-                type="button"
-                onClick={() => setReadingViewMode("all")}
-                className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
-                  readingViewMode === "all"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                title="Tekrar ölçümler dahil tüm ZLAB satırlarını gösterir"
-              >
-                Tüm Ölçümler ({kpis.totalMeasurements})
-              </button>
+              </div>
+
+              <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setReadingViewMode("latest")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                    readingViewMode === "latest"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Her siparişin yalnızca en son ZLAB ölçümünü gösterir"
+                >
+                  Son Ölçüm ({kpis.totalOrders})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReadingViewMode("all");
+                    setExpandedOrderNos([]);
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                    readingViewMode === "all"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                  title="Tekrar ölçümler dahil tüm ZLAB satırlarını gösterir"
+                >
+                  Tüm Ölçümler ({kpis.totalMeasurements})
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1609,9 +1926,10 @@ export default function MilyemKontrolPage() {
             onClearAllFilters={() => {
               setColumnFilters({});
               setGlobalFilter("");
-              setStatusFilter("ALL");
+              setStatusFilters([]);
               setCaratFilter("ALL");
               setColorFilter("ALL");
+              setExpandedOrderNos([]);
             }}
             resetScrollKey={dataset.loadedAt}
             className="flex-1 min-h-0 h-full rounded-2xl p-3 sm:p-4"
@@ -1644,13 +1962,29 @@ export default function MilyemKontrolPage() {
                 </select>
 
                 <select
-                  value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as MilyemEvalStatus | "ALL")
+                  value={
+                    statusFilters.length === 0
+                      ? "ALL"
+                      : statusFilters.length === 1
+                      ? statusFilters[0]
+                      : "MULTI"
                   }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "ALL") {
+                      setStatusFilters([]);
+                    } else if (val !== "MULTI") {
+                      setStatusFilters([val as MilyemEvalStatus]);
+                    }
+                  }}
                   className="h-8 rounded-lg border border-border bg-background px-2 text-xs font-semibold cursor-pointer"
                 >
                   <option value="ALL">Tüm Durumlar</option>
+                  {statusFilters.length > 1 && (
+                    <option value="MULTI">
+                      Çoklu Seçim ({statusFilters.length} durum)
+                    </option>
+                  )}
                   <option value="LOW">Standart Altı (Kırmızı)</option>
                   <option value="HIGH">Standart Üstü (Mavi)</option>
                   <option value="PENDING_LAB">Analiz Bekliyor</option>
@@ -1684,6 +2018,129 @@ export default function MilyemKontrolPage() {
               </>
             }
             onRowClick={(order) => setDetailRowKey(order.rowKey)}
+            renderRowFooter={(order) => {
+              if (
+                readingViewMode !== "latest" ||
+                !order.hasMultipleReadings ||
+                !expandedOrderNos.includes(order.orderNo)
+              ) {
+                return null;
+              }
+              const historyRows = evaluatedRowsByOrder.get(order.orderNo) || [];
+              if (historyRows.length <= 1) return null;
+
+              return (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="mt-2 ml-3 sm:ml-7 mr-1 rounded-xl border border-border/80 bg-card/95 overflow-hidden shadow-xs cursor-default animate-in fade-in slide-in-from-top-1 duration-150"
+                >
+                  <div className="px-3 py-1.5 bg-muted/45 border-b border-border/60 flex flex-wrap items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
+                    <span>
+                      Ölçüm Geçmişi ({historyRows.length} kayıt) · Ayarlanan:{" "}
+                      <span className="font-mono text-foreground">
+                        {formatMilyem(order.ayarlananMilyem, 1)}
+                      </span>
+                    </span>
+                    <span className="font-semibold normal-case tracking-normal opacity-80">
+                      Satıra tıklayarak detayı açabilirsiniz
+                    </span>
+                  </div>
+                  <div className="divide-y divide-border/50 overflow-x-auto">
+                    {historyRows.map((hr) => {
+                      const statusBadge = hr.isSuperseded
+                        ? {
+                            label: "Giderildi",
+                            cls: "bg-muted text-muted-foreground border-border",
+                          }
+                        : hr.evalStatus === "LOW"
+                          ? {
+                              label: "Standart Altı",
+                              cls: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30",
+                            }
+                          : hr.evalStatus === "HIGH"
+                            ? {
+                                label: "Standart Üstü",
+                                cls: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
+                              }
+                            : hr.evalStatus === "NORMAL"
+                              ? {
+                                  label: "Normal",
+                                  cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+                                }
+                              : {
+                                  label: EVAL_STATUS_LABEL[hr.evalStatus],
+                                  cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
+                                };
+
+                      return (
+                        <button
+                          key={hr.rowKey}
+                          type="button"
+                          onClick={() => setDetailRowKey(hr.rowKey)}
+                          className={cn(
+                            "w-full text-left px-3 py-1.5 grid grid-cols-[64px_92px_minmax(100px,1fr)_90px_80px_115px] items-center gap-2 text-[11px] hover:bg-muted/50 transition-colors cursor-pointer min-w-140",
+                            hr.isSuperseded && "opacity-70",
+                            hr.isLatestReading && "bg-amber-500/5"
+                          )}
+                        >
+                          <span className="inline-flex items-center gap-1 font-mono font-black text-foreground">
+                            #{hr.readingIndex}
+                            {hr.isLatestReading && (
+                              <span className="px-1 py-0.2 rounded bg-foreground text-background text-[8px] font-black uppercase leading-none">
+                                SON
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono text-muted-foreground font-semibold">
+                            {formatShortTrDate(hr.lastAnalysisDate)}
+                          </span>
+                          <span className="truncate">
+                            {hr.readingTag ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/25 text-[9px] font-black">
+                                {hr.readingTag}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/60">—</span>
+                            )}
+                          </span>
+                          <span className="font-mono font-black text-right text-foreground">
+                            {hr.labMilyem !== null
+                              ? formatMilyem(hr.labMilyem, 1)
+                              : "Bekliyor"}
+                          </span>
+                          <span
+                            className={cn(
+                              "font-mono font-black text-right",
+                              hr.isSuperseded
+                                ? "text-muted-foreground line-through"
+                                : hr.evalStatus === "LOW"
+                                  ? "text-red-700 dark:text-red-400"
+                                  : hr.evalStatus === "HIGH"
+                                    ? "text-blue-700 dark:text-blue-400"
+                                    : hr.evalStatus === "NORMAL"
+                                      ? "text-emerald-700 dark:text-emerald-400"
+                                      : "text-muted-foreground"
+                            )}
+                          >
+                            {formatDiff(hr.fark, 2)}
+                          </span>
+                          <span className="flex justify-end">
+                            <span
+                              className={cn(
+                                "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase border whitespace-nowrap",
+                                statusBadge.cls
+                              )}
+                            >
+                              {statusBadge.label}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }}
             getRowClassName={(order) => {
               const isSelected = selectedRowKeys.includes(order.rowKey);
               if (order.isSuperseded) {
