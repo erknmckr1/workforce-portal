@@ -7,6 +7,7 @@
     "seed:phone": "ts-node src/scripts/seed_phone_directory.ts",
     "import:measurements": "ts-node src/scripts/importExcelMeasurements.ts",
     "import:unit-grams": "ts-node src/scripts/importUnitGrams.ts",
+    "import:orme-tablo": "ts-node src/scripts/importOrmeTablo.ts",
     "migrate:scrap-to-measurements": "ts-node src/scripts/migrateScrapToMeasurements.ts",
     "build": "tsc",
     "start": "node dist/server.js"

@@ -14,6 +14,7 @@ import {
   Layers,
   AlertTriangle,
   QrCode,
+  BarChart3,
 } from "lucide-react";
 
 interface ScreenCard {
@@ -144,6 +145,15 @@ const screens: ScreenCard[] = [
     color: "from-teal-500 to-emerald-600",
     description: "Malzeme numarası ve gramaj bilgileriyle hızlı QR kodlu etiket oluşturup yazdırın.",
   },
+  {
+    id: "orme-isyuku",
+    title: "Örme İş Yükü",
+    area: "orme-isyuku",
+    section: "atolye",
+    icon: <BarChart3 size={32} />,
+    color: "from-sky-500 to-indigo-600",
+    description: "Örme işyeri yükü, set bazlı dağılım ve örme ana tablosunu yönetin.",
+  },
 ];
 
 const MesScreensNavigator = () => {
@@ -184,6 +194,8 @@ const MesScreensNavigator = () => {
                 navigate("/hurda-takibi");
               } else if (screen.id === "qr-olusturucu") {
                 navigate("/mes-qr-generator");
+              } else if (screen.id === "orme-isyuku") {
+                navigate("/orme-isyuku");
               } else {
                 navigate(`/uretim/${screen.section}/${screen.area}`);
               }
@@ -206,7 +218,7 @@ const MesScreensNavigator = () => {
             </div>
 
             <div className="mt-6 flex items-center gap-2 text-xs font-black uppercase tracking-widest text-primary opacity-0 group-hover:opacity-100 transition-all transform -translate-x-2.5 group-hover:translate-x-0 duration-500">
-              {screen.id === "olcum-takip" || screen.id === "parti-takibi" || screen.id === "hurda-takibi" || screen.id === "qr-olusturucu" ? "İncele" : "Giriş Yap"}{" "}
+              {screen.id === "olcum-takip" || screen.id === "parti-takibi" || screen.id === "hurda-takibi" || screen.id === "qr-olusturucu" || screen.id === "orme-isyuku" ? "İncele" : "Giriş Yap"}{" "}
               <ChevronRight size={14} />
             </div>
 
@@ -220,6 +232,8 @@ const MesScreensNavigator = () => {
                 <AlertTriangle size={48} className="text-muted-foreground" />
               ) : screen.id === "qr-olusturucu" ? (
                 <QrCode size={48} className="text-muted-foreground" />
+              ) : screen.id === "orme-isyuku" ? (
+                <BarChart3 size={48} className="text-muted-foreground" />
               ) : (
                 <Monitor size={48} className="text-muted-foreground" />
               )}

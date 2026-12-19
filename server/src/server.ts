@@ -28,6 +28,7 @@ import qualityReportRoutes from "./routes/qualityReportRoutes";
 import milyemRuleRoutes from "./routes/milyemRuleRoutes";
 import milyemMailRoutes from "./routes/milyemMailRoutes";
 import milyemDataRoutes from "./routes/milyemDataRoutes";
+import ormeTabloRoutes from "./routes/ormeTabloRoutes";
 import { startMilyemMailScheduler } from "./services/milyemMailScheduler";
 import roleRoutes from "./routes/roleRoutes";
 import { seedInitialSurveysIfEmpty } from "./controllers/surveyController";
@@ -82,6 +83,7 @@ app.use("/api/quality-report", qualityReportRoutes);
 app.use("/api/milyem-rules", milyemRuleRoutes);
 app.use("/api/milyem-mail", milyemMailRoutes);
 app.use("/api/milyem-data", milyemDataRoutes);
+app.use("/api/orme-tablo", ormeTabloRoutes);
 app.use("/api/roles", roleRoutes);
 
 // Fotoğrafları frontend için /photos adresi ile dışarı aç

@@ -1,0 +1,21 @@
+import { Router } from "express";
+import {
+  getAllOrmeTablo,
+  createOrmeTabloRow,
+  updateOrmeTabloRow,
+  bulkUpdateWorkcenter,
+  deleteOrmeTabloRow,
+} from "../controllers/ormeTabloController";
+import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
+
+const router = Router();
+
+router.use(requireAuth, requirePermission("mes.screens"));
+
+router.get("/", getAllOrmeTablo);
+router.post("/", createOrmeTabloRow);
+router.patch("/bulk-workcenter", bulkUpdateWorkcenter);
+router.put("/:id", updateOrmeTabloRow);
+router.delete("/:id", deleteOrmeTabloRow);
+
+export default router;

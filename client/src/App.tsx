@@ -10,6 +10,7 @@ import PartiTakibiLayout from "./components/layout/PartiTakibiLayout";
 import HurdaTakibiLayout from "./components/layout/HurdaTakibiLayout";
 import QrGeneratorLayout from "./components/layout/QrGeneratorLayout";
 import MeasurementLayout from "./components/layout/MeasurementLayout";
+import OrmeIsYukuLayout from "./components/layout/OrmeIsYukuLayout";
 import VisitorTrackingLayout from "./components/layout/VisitorTrackingLayout";
 import VisitorPublicLayout from "./components/layout/VisitorPublicLayout";
 import VisitorTrackingPage from "./pages/VisitorTrackingPage";
@@ -36,6 +37,7 @@ import FoodMenuManager from "./pages/settings/FoodMenuManager";
 import Home from "./pages/Home";
 import UretimTerminal from "./pages/UretimTerminal";
 import MesScreensNavigator from "./pages/MesScreensNavigator";
+import OrmeIsYukuPage from "./pages/OrmeIsYukuPage";
 import MesQrGeneratorPage from "./pages/MesQrGeneratorPage";
 import MeasurementMonitoring from "./pages/MeasurementMonitoring";
 import PartiTakibi from "./pages/PartiTakibi";
@@ -195,6 +197,19 @@ function App() {
             {/* 2.8.1 MES Ölçüm Takip & Tolerans İzleme - Bağımsız Terminal Layout ile */}
             <Route element={<MeasurementLayout />}>
               <Route path="/mes-measurements" element={<MeasurementMonitoring />} />
+            </Route>
+
+            {/* 2.8.2 Örme İş Yükü - Bağımsız Terminal Layout ile */}
+            <Route
+              element={
+                <AuthLayoutWrapper>
+                  <ProtectedRoute requiredPermission="mes.screens" />
+                </AuthLayoutWrapper>
+              }
+            >
+              <Route element={<OrmeIsYukuLayout />}>
+                <Route path="/orme-isyuku" element={<OrmeIsYukuPage />} />
+              </Route>
             </Route>
 
             {/* 2.9 Dış Ziyaretçi QR Kayıt - Bağımsız Public Mobil Layout (Şifresiz) */}

@@ -39,6 +39,7 @@ import CompanySurvey from "./CompanySurvey";
 import MilyemMaterialRule from "./MilyemMaterialRule";
 import MilyemDeviationCase from "./MilyemDeviationCase";
 import MilyemMailLog from "./MilyemMailLog";
+import OrmeTablo from "./OrmeTablo";
 
 // --- Lookups & Operator Associations ---
 Section.hasMany(Department, { foreignKey: "section_id" });
@@ -199,5 +200,6 @@ export {
     CompanySurvey,
     MilyemMaterialRule,
     MilyemDeviationCase,
-    MilyemMailLog
+    MilyemMailLog,
+    OrmeTablo
 };
