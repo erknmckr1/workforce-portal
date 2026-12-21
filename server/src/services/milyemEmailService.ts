@@ -52,8 +52,13 @@ const fmtNum = (val: number, digits = 1): string => {
 
 const fmtDiff = (val: number): string => {
   const num = Number(val || 0);
-  const sign = num > 0.0001 ? "+" : "";
-  return `${sign}${fmtNum(num, 2)}`;
+  const rounded = Math.round(num * 100) / 100;
+  const safe = Math.abs(rounded) < 1e-9 ? 0 : rounded;
+  const sign = safe > 0 ? "+" : "";
+  return `${sign}${safe.toLocaleString("tr-TR", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  })}`;
 };
 
 const fmtDateTr = (raw?: string | null): string => {

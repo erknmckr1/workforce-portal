@@ -326,7 +326,7 @@ function MilyemRuleModalForm({
                     </span>
                     <span className="text-muted-foreground font-mono">
                       Ayar: {formatMilyem(p.ayarlanan, 1)} | Lab:{" "}
-                      {formatMilyem(p.lab, 1)} | Fark: {formatDiff(p.fark, 2)}
+                      {formatMilyem(p.lab, 1)} | Fark: {formatDiff(p.fark)}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
@@ -334,18 +334,22 @@ function MilyemRuleModalForm({
                           ? "bg-red-600 text-white"
                           : p.nextStatus === "HIGH"
                             ? "bg-blue-600 text-white"
-                            : p.nextStatus === "PENDING_LAB"
-                              ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                              : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : p.nextStatus === "TOLERABLE"
+                              ? "bg-violet-600 text-white"
+                              : p.nextStatus === "PENDING_LAB"
+                                ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                                : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                       }`}
                     >
                       {p.nextStatus === "LOW"
                         ? "Kırmızı"
                         : p.nextStatus === "HIGH"
                           ? "Mavi"
-                          : p.nextStatus === "PENDING_LAB"
-                            ? "Bekliyor"
-                            : "Normal"}
+                          : p.nextStatus === "TOLERABLE"
+                            ? "Tolere"
+                            : p.nextStatus === "PENDING_LAB"
+                              ? "Bekliyor"
+                              : "Normal"}
                     </span>
                   </div>
                 ))}

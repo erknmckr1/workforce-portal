@@ -297,6 +297,34 @@ export const loadMilyemDatasetFromFolder = (): MilyemDatasetPayload => {
     });
   }
 
+  // 3. Yalnızca SK... bileşenlerinden (alaşım/bakır/çinko vb.) oluşan ve ZLABR'de
+  // ölçüm kaydı bulunmayan siparişleri çıkar (altın siparişlerindeki SK bileşenleri
+  // Ayarlanan Milyem hesabı için korunur).
+  const zlabOrderSet = new Set(zlab.map((r) => r.orderNo));
+  const mb51ByOrder = new Map<string, ParsedMb51Item[]>();
+  for (const item of mb51) {
+    const list = mb51ByOrder.get(item.orderNo);
+    if (list) list.push(item);
+    else mb51ByOrder.set(item.orderNo, [item]);
+  }
+
+  const excludedSkOnlyOrders = new Set<string>();
+  for (const [orderNo, items] of mb51ByOrder.entries()) {
+    if (zlabOrderSet.has(orderNo)) continue;
+    const isOnlySk =
+      items.length > 0 &&
+      items.every((i) => i.materialCode.toUpperCase().startsWith("SK"));
+    if (isOnlySk) {
+      excludedSkOnlyOrders.add(orderNo);
+    }
+  }
+
+  const filteredMb51 =
+    excludedSkOnlyOrders.size > 0
+      ? mb51.filter((item) => !excludedSkOnlyOrders.has(item.orderNo))
+      : mb51;
+  const filteredOrderCount = mbOrderSet.size - excludedSkOnlyOrders.size;
+
   const rangeText =
     dateMin && dateMax
       ? `${formatIsoToTr(dateMin)} – ${formatIsoToTr(dateMax)}`
@@ -310,14 +338,14 @@ export const loadMilyemDatasetFromFolder = (): MilyemDatasetPayload => {
       zlabrFile: path.basename(zlabrPath),
     },
     stats: {
-      mb51RowCount: mb51.length,
-      mb51OrderCount: mbOrderSet.size,
+      mb51RowCount: filteredMb51.length,
+      mb51OrderCount: filteredOrderCount,
       zlabrTotalRows: zlRaw.length - (zlHeaderIdx >= 0 ? zlHeaderIdx : 0) - 1,
       zlabrMatchedRows: zlab.length,
       dateMin: dateMin || "-",
       dateMax: dateMax || "-",
     },
-    mb51,
+    mb51: filteredMb51,
     zlab,
     coois: [],
   };

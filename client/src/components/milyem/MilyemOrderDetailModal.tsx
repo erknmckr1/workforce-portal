@@ -83,7 +83,12 @@ export default function MilyemOrderDetailModal({
             bg: "bg-blue-600 text-white",
             text: "STANDART ÜSTÜ (MAVİ) — Tekrar Numune / Kontrol Gerekli",
           }
-        : order.evalStatus === "PENDING_LAB"
+        : order.evalStatus === "TOLERABLE"
+          ? {
+              bg: "bg-violet-600 text-white",
+              text: "TOLERE EDİLEBİLİR — Fark 0,5'ten Küçük",
+            }
+          : order.evalStatus === "PENDING_LAB"
           ? {
               bg: "bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30",
               text: "ANALİZ BEKLENİYOR — ZLABR Kaydı Henüz Girilmemiş",
@@ -136,15 +141,17 @@ export default function MilyemOrderDetailModal({
                 <SlidersHorizontal className="w-3.5 h-3.5 text-amber-500" />
                 {order.isCustomRule ? "Kuralı Düzenle" : "Malzemeye Kural Ekle"}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => onOpenMailForOrder(order)}
-                className="gap-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
-              >
-                <Mail className="w-3.5 h-3.5" />
-                Atölye Maili
-              </Button>
+              {order.evalStatus !== "TOLERABLE" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => onOpenMailForOrder(order)}
+                  className="gap-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  Atölye Maili
+                </Button>
+              )}
             </div>
           </div>
         </DialogHeader>
@@ -204,7 +211,9 @@ export default function MilyemOrderDetailModal({
                 ? "border-red-500/40 bg-red-500/10"
                 : order.evalStatus === "HIGH"
                   ? "border-blue-500/40 bg-blue-500/10"
-                  : "border-border bg-card"
+                  : order.evalStatus === "TOLERABLE"
+                    ? "border-violet-500/40 bg-violet-500/10"
+                    : "border-border bg-card"
             }`}
           >
             <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -216,10 +225,12 @@ export default function MilyemOrderDetailModal({
                   ? "text-red-600 dark:text-red-400"
                   : order.evalStatus === "HIGH"
                     ? "text-blue-600 dark:text-blue-400"
-                    : "text-foreground"
+                    : order.evalStatus === "TOLERABLE"
+                      ? "text-violet-600 dark:text-violet-400"
+                      : "text-foreground"
               }`}
             >
-              {formatDiff(order.fark, 2)}
+              {formatDiff(order.fark)}
             </div>
             <div className="text-[11px] text-muted-foreground mt-1">
               {order.lastMailedAt ? (
@@ -303,7 +314,7 @@ export default function MilyemOrderDetailModal({
                           {formatMilyem(r.silverMilyem, 1)}
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-semibold">
-                          {formatDiff(rowDiff, 2)}
+                          {formatDiff(rowDiff)}
                         </td>
                       </tr>
                     );

@@ -402,25 +402,36 @@ export const STANDARD_TOLERANCE_RULE: MilyemMaterialRule = {
   updatedAt: "",
 };
 
+/**
+ * Malzeme bazlı ZMIN–ZMAX kuralları veritabanında ve yönetim ekranında tutulmaya devam eder,
+ * ancak değerlendirme motorunda devre dışıdır: tüm malzemeler için Standart (-0,3 / +2,0) uygulanır.
+ */
+export const USE_MATERIAL_SPECIFIC_RULES = false;
+
 export function resolveRuleForMaterial(
   materialNo: string,
   rules: MilyemMaterialRule[]
 ): { rule: MilyemMaterialRule; isCustom: boolean } {
-  const normalized = materialNo.trim().toUpperCase();
-  const specific = rules.find(
-    (r) =>
-      r.isActive &&
-      r.materialNo !== "*" &&
-      r.materialNo.trim().toUpperCase() === normalized
-  );
-  if (specific) {
-    return { rule: specific, isCustom: true };
+  if (USE_MATERIAL_SPECIFIC_RULES) {
+    const normalized = materialNo.trim().toUpperCase();
+    const specific = rules.find(
+      (r) =>
+        r.isActive &&
+        r.materialNo !== "*" &&
+        r.materialNo.trim().toUpperCase() === normalized
+    );
+    if (specific) {
+      return { rule: specific, isCustom: true };
+    }
   }
   return {
     rule: STANDARD_TOLERANCE_RULE,
     isCustom: false,
   };
 }
+
+/** Standart dışı görünse bile |Lab − Ayarlanan| < 0,5 olan kayıtlar tolere edilebilir sayılır ve mail dışı kalır */
+export const TOLERABLE_DIFF_THRESHOLD = 0.5;
 
 export function evaluateOrderStatus(
   labMilyem: number | null,
@@ -439,16 +450,24 @@ export function evaluateOrderStatus(
   const roundedLab = Math.round(labMilyem * 10000) / 10000;
   const roundedDiff = Math.round(fark * 10000) / 10000;
 
+  let rawStatus: "LOW" | "HIGH" | "NORMAL" = "NORMAL";
   if (rule.ruleType === "ABSOLUTE") {
-    if (roundedLab < rule.minLimit) return "LOW";
-    if (roundedLab > rule.maxLimit) return "HIGH";
-    return "NORMAL";
+    if (roundedLab < rule.minLimit) rawStatus = "LOW";
+    else if (roundedLab > rule.maxLimit) rawStatus = "HIGH";
+  } else {
+    // DIFF mode
+    if (roundedDiff < rule.minLimit) rawStatus = "LOW";
+    else if (roundedDiff > rule.maxLimit) rawStatus = "HIGH";
   }
 
-  // DIFF mode
-  if (roundedDiff < rule.minLimit) return "LOW";
-  if (roundedDiff > rule.maxLimit) return "HIGH";
-  return "NORMAL";
+  if (
+    rawStatus !== "NORMAL" &&
+    Math.abs(roundedDiff) < TOLERABLE_DIFF_THRESHOLD
+  ) {
+    return "TOLERABLE";
+  }
+
+  return rawStatus;
 }
 
 /**
@@ -548,6 +567,16 @@ export function evaluateMilyemOrders(
     );
 
     if (validReadings.length === 0) {
+      // Sadece SK... bileşenlerinden (alaşım/bakır/çinko vb.) oluşan ve laboratuvar
+      // kaydı bulunmayan siparişler "Analiz Bekliyor" olarak gösterilmez;
+      // altın siparişlerinin içindeki SK satırları ise Ayarlanan Milyem hesabı için korunur.
+      const isOnlySkOrder =
+        mb51Items.length > 0 &&
+        mb51Items.every((i) => i.materialCode.toUpperCase().startsWith("SK"));
+      if (isOnlySkOrder && sortedReadings.length === 0) {
+        continue;
+      }
+
       const hasTekrarPlaceholder = sortedReadings.some(
         (r) =>
           r.note2.toUpperCase().includes("TEKRAR") ||
@@ -600,7 +629,9 @@ export function evaluateMilyemOrders(
     });
 
     const latestEval = readingEvaluations[readingEvaluations.length - 1];
-    const isLatestNormal = latestEval.evalStatus === "NORMAL";
+    const isLatestNormal =
+      latestEval.evalStatus === "NORMAL" ||
+      latestEval.evalStatus === "TOLERABLE";
     const priorDeviation = readingEvaluations
       .slice(0, -1)
       .reverse()
@@ -680,12 +711,19 @@ export function formatMilyem(value: number | null, digits = 1): string {
   });
 }
 
-export function formatDiff(value: number | null, digits = 2): string {
+export function formatDiff(
+  value: number | null,
+  maxDigits = 2,
+  minDigits = 1
+): string {
   if (value === null || Number.isNaN(value)) return "—";
-  const prefix = value > 0.0001 ? "+" : "";
-  return `${prefix}${value.toLocaleString("tr-TR", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
+  const factor = Math.pow(10, maxDigits);
+  const rounded = Math.round(value * factor) / factor;
+  const safe = Math.abs(rounded) < 1e-9 ? 0 : rounded;
+  const prefix = safe > 0 ? "+" : "";
+  return `${prefix}${safe.toLocaleString("tr-TR", {
+    minimumFractionDigits: Math.min(minDigits, maxDigits),
+    maximumFractionDigits: maxDigits,
   })}`;
 }
 
@@ -874,13 +912,46 @@ export async function parseMilyemExcelFile(file: File): Promise<MilyemDataset> {
   };
 }
 
+const EXCEL_EPOCH_UTC_MS = Date.UTC(1899, 11, 30);
+const MS_PER_DAY = 86_400_000;
+
+function parseIsoDateToExcelSerial(
+  iso: string | null | undefined
+): number | null {
+  if (!iso || iso === "-") return null;
+  const match = iso.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return (Date.UTC(year, month - 1, day) - EXCEL_EPOCH_UTC_MS) / MS_PER_DAY;
+}
+
+function parseIsoDateTimeToExcelSerial(
+  iso: string | null | undefined
+): number | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const localAsUtcMs = Date.UTC(
+    d.getFullYear(),
+    d.getMonth(),
+    d.getDate(),
+    d.getHours(),
+    d.getMinutes(),
+    d.getSeconds()
+  );
+  return (localAsUtcMs - EXCEL_EPOCH_UTC_MS) / MS_PER_DAY;
+}
+
 export function exportMilyemReportToExcel(
   orders: MilyemEvaluatedOrder[],
   datasetLabel: string
 ): void {
   const rows = orders.map((o) => ({
     Sipariş: o.orderNo,
-    "Üretim Tarihi": o.productionDate,
+    "Üretim Tarihi": o.productionDate === "-" ? "" : o.productionDate,
     "Analiz Tarihi": o.lastAnalysisDate || "Bekliyor",
     Malzeme: o.materialNo,
     "Malzeme Kısa Metni": o.materialShortText,
@@ -889,21 +960,30 @@ export function exportMilyemReportToExcel(
     "Ayarlanan Milyem": Number(o.ayarlananMilyem.toFixed(2)),
     "Laboratuar Milyem":
       o.labMilyem !== null ? Number(o.labMilyem.toFixed(2)) : "Bekliyor",
-    "Ölçüm": o.readingTag || (o.hasMultipleReadings ? `${o.readingIndex}/${o.readingTotal}` : ""),
-    Fark: o.fark !== null ? Number(o.fark.toFixed(2)) : "",
+    Ölçüm:
+      o.readingTag ||
+      (o.hasMultipleReadings ? `${o.readingIndex}/${o.readingTotal}` : ""),
+    Fark:
+      o.fark !== null
+        ? Number(o.fark.toFixed(2)) === 0
+          ? 0
+          : Number(o.fark.toFixed(2))
+        : "",
     Değerlendirme: o.isSuperseded
       ? "Giderildi (Son Ölçüm Normal)"
       : o.evalStatus === "LOW"
         ? "Standart Altı (Kırmızı)"
         : o.evalStatus === "HIGH"
           ? "Standart Üstü (Mavi)"
-          : o.evalStatus === "PENDING_LAB"
-            ? "Analiz Bekliyor"
-            : o.evalStatus === "NO_RULE"
-              ? "Kural Tanımsız"
-              : o.hasResolvedPriorDeviation
-                ? "Normal (Önceki Sapma Giderildi)"
-                : "Normal",
+          : o.evalStatus === "TOLERABLE"
+            ? "Tolere Edilebilir (Fark < 0,5)"
+            : o.evalStatus === "PENDING_LAB"
+              ? "Analiz Bekliyor"
+              : o.evalStatus === "NO_RULE"
+                ? "Kural Tanımsız"
+                : o.hasResolvedPriorDeviation
+                  ? "Normal (Önceki Sapma Giderildi)"
+                  : "Normal",
     "Uygulanan Kural": o.isCustomRule
       ? `Malzeme Özel — ${formatRuleSummary(o.appliedRule)}`
       : formatRuleSummary(o.appliedRule),
@@ -914,21 +994,46 @@ export function exportMilyemReportToExcel(
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(rows);
+
+  // Tarih sütunlarını Excel'in gerçek Tarih (serial + numFmt) hücrelerine dönüştür
+  orders.forEach((o, idx) => {
+    const excelRowIdx = idx + 1; // 0: başlık satırı
+
+    const prodSerial = parseIsoDateToExcelSerial(o.productionDate);
+    if (prodSerial !== null) {
+      const addr = XLSX.utils.encode_cell({ r: excelRowIdx, c: 1 });
+      worksheet[addr] = { t: "n", v: prodSerial, z: "dd.mm.yyyy" };
+    }
+
+    const analysisSerial = parseIsoDateToExcelSerial(o.lastAnalysisDate);
+    if (analysisSerial !== null) {
+      const addr = XLSX.utils.encode_cell({ r: excelRowIdx, c: 2 });
+      worksheet[addr] = { t: "n", v: analysisSerial, z: "dd.mm.yyyy" };
+    }
+
+    const mailSerial = parseIsoDateTimeToExcelSerial(o.lastMailedAt);
+    if (mailSerial !== null) {
+      const addr = XLSX.utils.encode_cell({ r: excelRowIdx, c: 14 });
+      worksheet[addr] = { t: "n", v: mailSerial, z: "dd.mm.yyyy hh:mm" };
+    }
+  });
+
   worksheet["!cols"] = [
-    { wch: 12 },
-    { wch: 14 },
-    { wch: 16 },
-    { wch: 42 },
-    { wch: 8 },
-    { wch: 10 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 10 },
-    { wch: 12 },
-    { wch: 22 },
-    { wch: 30 },
-    { wch: 38 },
-    { wch: 20 },
+    { wch: 12 }, // Sipariş
+    { wch: 14 }, // Üretim Tarihi
+    { wch: 14 }, // Analiz Tarihi
+    { wch: 16 }, // Malzeme
+    { wch: 42 }, // Malzeme Kısa Metni
+    { wch: 8 },  // Ayar
+    { wch: 10 }, // Renk
+    { wch: 16 }, // Ayarlanan Milyem
+    { wch: 16 }, // Laboratuar Milyem
+    { wch: 12 }, // Ölçüm
+    { wch: 10 }, // Fark
+    { wch: 24 }, // Değerlendirme
+    { wch: 30 }, // Uygulanan Kural
+    { wch: 38 }, // Açıklama
+    { wch: 18 }, // Mail Bildirimi
   ];
 
   const workbook = XLSX.utils.book_new();

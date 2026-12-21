@@ -2,6 +2,7 @@ export type MilyemRuleType = "DIFF" | "ABSOLUTE";
 
 export type MilyemEvalStatus =
   | "NORMAL"
+  | "TOLERABLE"
   | "LOW"
   | "HIGH"
   | "PENDING_LAB"

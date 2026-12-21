@@ -228,7 +228,7 @@ export default function MilyemMailLogsTab({
         label: "Fark",
         width: "90px",
         align: "right",
-        filterValue: (c) => formatDiff(c.fark, 2),
+        filterValue: (c) => formatDiff(c.fark),
         sortValue: (c) => c.fark,
         renderCell: (c) => (
           <div
@@ -239,7 +239,7 @@ export default function MilyemMailLogsTab({
                 : "text-blue-600 dark:text-blue-400"
             )}
           >
-            {formatDiff(c.fark, 2)}
+            {formatDiff(c.fark)}
           </div>
         ),
       },
@@ -437,7 +437,7 @@ export default function MilyemMailLogsTab({
                   : "text-blue-600 dark:text-blue-400"
               )}
             >
-              {formatDiff(l.fark, 2)}
+              {formatDiff(l.fark)}
             </span>
           </div>
         ),
@@ -642,7 +642,7 @@ export default function MilyemMailLogsTab({
           pagination={{
             mode: "client",
             pageSize: 20,
-            pageSizeOptions: [15, 20, 50, 100],
+            pageSizeOptions: [15, 20, 50, 100, 500],
           }}
         />
       ) : (
@@ -661,7 +661,7 @@ export default function MilyemMailLogsTab({
           pagination={{
             mode: "client",
             pageSize: 20,
-            pageSizeOptions: [15, 20, 50, 100],
+            pageSizeOptions: [15, 20, 50, 100, 500],
           }}
         />
       )}

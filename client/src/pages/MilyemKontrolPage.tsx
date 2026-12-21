@@ -25,6 +25,7 @@ import {
   Mail,
   Plus,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -170,6 +171,7 @@ function detectDatePreset(start: string, end: string): MilyemDatePreset {
 const EVAL_STATUS_LABEL: Record<MilyemEvalStatus, string> = {
   LOW: "Standart Altı",
   HIGH: "Standart Üstü",
+  TOLERABLE: "Tolere Edilebilir",
   PENDING_LAB: "Analiz Bekliyor",
   NO_RULE: "Kural Tanımsız",
   NORMAL: "Normal",
@@ -563,6 +565,7 @@ export default function MilyemKontrolPage() {
   // --- KPI SUMMARY (Sipariş bazlı en son ölçüme göre — sıfır çelişki) ---
   const kpis = useMemo(() => {
     let normal = 0;
+    let tolerable = 0;
     let low = 0;
     let high = 0;
     let pending = 0;
@@ -570,6 +573,7 @@ export default function MilyemKontrolPage() {
 
     for (const o of latestDateFilteredOrders) {
       if (o.evalStatus === "NORMAL") normal++;
+      else if (o.evalStatus === "TOLERABLE") tolerable++;
       else if (o.evalStatus === "LOW") low++;
       else if (o.evalStatus === "HIGH") high++;
       else if (o.evalStatus === "NO_RULE") noRule++;
@@ -580,6 +584,7 @@ export default function MilyemKontrolPage() {
       totalOrders: latestDateFilteredOrders.length,
       totalMeasurements: dateFilteredOrders.length,
       normal,
+      tolerable,
       low,
       high,
       pending,
@@ -892,9 +897,11 @@ export default function MilyemKontrolPage() {
                           ? "bg-red-500"
                           : hr.evalStatus === "HIGH"
                             ? "bg-blue-500"
-                            : hr.evalStatus === "NORMAL"
-                              ? "bg-emerald-500"
-                              : "bg-amber-500",
+                            : hr.evalStatus === "TOLERABLE"
+                              ? "bg-violet-500"
+                              : hr.evalStatus === "NORMAL"
+                                ? "bg-emerald-500"
+                                : "bg-amber-500",
                         hr.isSuperseded && "opacity-55"
                       )}
                     />
@@ -915,7 +922,7 @@ export default function MilyemKontrolPage() {
         label: "Fark",
         width: "100px",
         align: "right",
-        filterValue: (o) => formatDiff(o.fark, 2),
+        filterValue: (o) => formatDiff(o.fark),
         sortValue: (o) => o.fark,
         renderCell: (order) => (
           <div
@@ -927,10 +934,12 @@ export default function MilyemKontrolPage() {
                   ? "text-red-700 dark:text-red-400"
                   : order.evalStatus === "HIGH"
                     ? "text-blue-700 dark:text-blue-400"
-                    : "text-foreground"
+                    : order.evalStatus === "TOLERABLE"
+                      ? "text-violet-700 dark:text-violet-400"
+                      : "text-foreground"
             )}
           >
-            {formatDiff(order.fark, 2)}
+            {formatDiff(order.fark)}
           </div>
         ),
       },
@@ -946,13 +955,14 @@ export default function MilyemKontrolPage() {
               ? "Normal Giderildi"
               : EVAL_STATUS_LABEL[o.evalStatus],
         sortValue: (o) => {
-          if (o.isSuperseded) return 6;
+          if (o.isSuperseded) return 7;
           const rank: Record<MilyemEvalStatus, number> = {
             LOW: 1,
             HIGH: 2,
-            PENDING_LAB: 3,
-            NO_RULE: 4,
-            NORMAL: 5,
+            TOLERABLE: 3,
+            PENDING_LAB: 4,
+            NO_RULE: 5,
+            NORMAL: 6,
           };
           return rank[o.evalStatus];
         },
@@ -975,6 +985,14 @@ export default function MilyemKontrolPage() {
                 {order.evalStatus === "HIGH" && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
                     Standart Üstü
+                  </span>
+                )}
+                {order.evalStatus === "TOLERABLE" && (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-violet-600 text-white whitespace-nowrap"
+                    title="Fark 0,5'ten küçük — tolere edilebilir değer"
+                  >
+                    Tolere Edilebilir
                   </span>
                 )}
                 {order.evalStatus === "PENDING_LAB" && (
@@ -1180,7 +1198,12 @@ export default function MilyemKontrolPage() {
   );
 
   const mailTargetOrders = useMemo(
-    () => evaluatedOrders.filter((o) => mailTargetRowKeys.includes(o.rowKey)),
+    () =>
+      evaluatedOrders.filter(
+        (o) =>
+          mailTargetRowKeys.includes(o.rowKey) &&
+          o.evalStatus !== "TOLERABLE"
+      ),
     [evaluatedOrders, mailTargetRowKeys]
   );
 
@@ -1454,25 +1477,52 @@ export default function MilyemKontrolPage() {
   };
 
   const handleOpenBatchMail = useCallback(() => {
+    const selectedMailRows =
+      selectedRowKeys.length > 0
+        ? evaluatedOrders.filter(
+            (o) =>
+              selectedRowKeys.includes(o.rowKey) &&
+              o.evalStatus !== "TOLERABLE"
+          )
+        : [];
+    const skippedTolerable =
+      selectedRowKeys.length > 0
+        ? selectedRowKeys.length - selectedMailRows.length
+        : 0;
+
     const targets =
       selectedRowKeys.length > 0
-        ? selectedRowKeys
+        ? selectedMailRows.map((o) => o.rowKey)
         : latestDateFilteredOrders
             .filter((o) => o.evalStatus === "LOW" || o.evalStatus === "HIGH")
             .map((o) => o.rowKey);
 
     if (targets.length === 0) {
       toast.warning(
-        "Mail için seçili veya sapmalı (Kırmızı/Mavi) kayıt bulunmuyor."
+        skippedTolerable > 0
+          ? "Seçili kayıtların tamamı Tolere Edilebilir (fark < 0,5) olduğu için mail içeriğine eklenmedi."
+          : "Mail için seçili veya sapmalı (Kırmızı/Mavi) kayıt bulunmuyor."
       );
       return;
     }
 
+    if (skippedTolerable > 0) {
+      toast.info(
+        `${skippedTolerable} adet Tolere Edilebilir (fark < 0,5) kayıt mail içeriğinin dışında bırakıldı.`
+      );
+    }
+
     setMailTargetRowKeys(targets);
     setMailModalOpen(true);
-  }, [selectedRowKeys, latestDateFilteredOrders]);
+  }, [selectedRowKeys, evaluatedOrders, latestDateFilteredOrders]);
 
   const handleOpenMailForSingleOrder = (order: MilyemEvaluatedOrder) => {
+    if (order.evalStatus === "TOLERABLE") {
+      toast.info(
+        "Fark 0,5'ten küçük (Tolere Edilebilir) kayıtlar mail içeriğinde yer almaz."
+      );
+      return;
+    }
     setMailTargetRowKeys([order.rowKey]);
     setMailModalOpen(true);
   };
@@ -1612,7 +1662,7 @@ export default function MilyemKontrolPage() {
   return (
     <div className="flex flex-col gap-2.5 h-full overflow-hidden">
       {/* KPI KARTLARI (Kompakt, Tarih Filtresine Duyarlı, Çoklu Seçilebilir) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 shrink-0">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 shrink-0">
         <button
           type="button"
           onClick={() => setStatusFilters([])}
@@ -1666,6 +1716,34 @@ export default function MilyemKontrolPage() {
             </div>
           </div>
           <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleStatusFilter("TOLERABLE")}
+          aria-pressed={statusFilters.includes("TOLERABLE")}
+          title="Tolere Edilebilir (fark < 0,5) siparişleri ekle / çıkar"
+          className={cn(
+            "px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2",
+            statusFilters.includes("TOLERABLE")
+              ? "border-violet-600 bg-violet-500/15 ring-2 ring-violet-600/45 shadow-xs"
+              : "border-violet-500/30 bg-violet-500/5 hover:bg-violet-500/10"
+          )}
+        >
+          <div className="min-w-0">
+            <div className="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">
+              Tolere Edilebilir
+            </div>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-xl font-black font-mono leading-none text-violet-600 dark:text-violet-400">
+                {kpis.tolerable}
+              </span>
+              <span className="text-[10px] text-violet-600/80 dark:text-violet-400/80 truncate">
+                Fark &lt; 0,5
+              </span>
+            </div>
+          </div>
+          <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
         </button>
 
         <button
@@ -1987,6 +2065,7 @@ export default function MilyemKontrolPage() {
                   )}
                   <option value="LOW">Standart Altı (Kırmızı)</option>
                   <option value="HIGH">Standart Üstü (Mavi)</option>
+                  <option value="TOLERABLE">Tolere Edilebilir (Fark &lt; 0,5)</option>
                   <option value="PENDING_LAB">Analiz Bekliyor</option>
                   <option value="NO_RULE">Kural Tanımsız</option>
                   <option value="NORMAL">Normal</option>
@@ -2062,7 +2141,12 @@ export default function MilyemKontrolPage() {
                                 label: "Standart Üstü",
                                 cls: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
                               }
-                            : hr.evalStatus === "NORMAL"
+                            : hr.evalStatus === "TOLERABLE"
+                              ? {
+                                  label: "Tolere Edilebilir",
+                                  cls: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30",
+                                }
+                              : hr.evalStatus === "NORMAL"
                               ? {
                                   label: "Normal",
                                   cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
@@ -2117,12 +2201,14 @@ export default function MilyemKontrolPage() {
                                   ? "text-red-700 dark:text-red-400"
                                   : hr.evalStatus === "HIGH"
                                     ? "text-blue-700 dark:text-blue-400"
-                                    : hr.evalStatus === "NORMAL"
+                                    : hr.evalStatus === "TOLERABLE"
+                                      ? "text-violet-700 dark:text-violet-400"
+                                      : hr.evalStatus === "NORMAL"
                                       ? "text-emerald-700 dark:text-emerald-400"
                                       : "text-muted-foreground"
                             )}
                           >
-                            {formatDiff(hr.fark, 2)}
+                            {formatDiff(hr.fark)}
                           </span>
                           <span className="flex justify-end">
                             <span
@@ -2161,6 +2247,12 @@ export default function MilyemKontrolPage() {
                   isSelected && "ring-2 ring-amber-500"
                 );
               }
+              if (order.evalStatus === "TOLERABLE") {
+                return cn(
+                  "py-2 bg-violet-500/10 border-violet-500/35 hover:border-violet-500 text-foreground",
+                  isSelected && "ring-2 ring-amber-500"
+                );
+              }
               if (order.evalStatus === "PENDING_LAB") {
                 return cn(
                   "py-2 bg-amber-500/8 border-amber-500/30 hover:border-amber-500/70 text-foreground",
@@ -2177,7 +2269,7 @@ export default function MilyemKontrolPage() {
             pagination={{
               mode: "client",
               pageSize: 15,
-              pageSizeOptions: [10, 15, 25, 50, 100],
+              pageSizeOptions: [10, 15, 25, 50, 100, 500],
               extraContent: (
                 <div className="flex items-center gap-3 text-[10px] font-semibold text-muted-foreground">
                   <span className="flex items-center gap-1">
@@ -2187,6 +2279,10 @@ export default function MilyemKontrolPage() {
                   <span className="flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
                     Standart Üstü ({kpis.high})
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-violet-600 inline-block" />
+                    Tolere Edilebilir ({kpis.tolerable})
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" />
@@ -2219,7 +2315,7 @@ export default function MilyemKontrolPage() {
           />
           <SmartGridTable
             title="Malzeme Bazlı Milyem Tolerans Tablosu (MSSQL)"
-            subtitle={`Toplam ${customRules.length} malzeme kaydı · SAP MATNR / ZMIN / ZMAX uyumlu`}
+            subtitle={`Toplam ${customRules.length} malzeme kaydı · Değerlendirmede tüm malzemeler için Standart (-0,3 / +2,0) uygulanmaktadır`}
             icon={<Database size={16} className="text-amber-500" />}
             columns={ruleColumns}
             data={customRules}
@@ -2273,7 +2369,7 @@ export default function MilyemKontrolPage() {
             pagination={{
               mode: "client",
               pageSize: 25,
-              pageSizeOptions: [15, 25, 50, 100],
+              pageSizeOptions: [15, 25, 50, 100, 500],
             }}
           />
         </TabsContent>

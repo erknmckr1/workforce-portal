@@ -20,7 +20,7 @@ export interface IncomingEvaluatedOrderItem {
   ayarlananMilyem: number;
   labMilyem: number | null;
   fark: number | null;
-  evalStatus: "NORMAL" | "LOW" | "HIGH" | "PENDING_LAB" | "NO_RULE";
+  evalStatus: "NORMAL" | "TOLERABLE" | "LOW" | "HIGH" | "PENDING_LAB" | "NO_RULE";
   appliedRuleSummary?: string;
   note?: string;
 }
@@ -136,8 +136,8 @@ export const syncDeviationCasesFromOrders = async (
     const cleanOrder = String(item.orderNo || "").trim();
     if (!cleanOrder) continue;
 
-    // 1. Siparişin son ölçümü NORMAL olduysa tüm OPEN sapmalarını otomatik kapat
-    if (item.evalStatus === "NORMAL") {
+    // 1. Siparişin son ölçümü NORMAL veya TOLERABLE (fark < 0,5) olduysa tüm OPEN sapmalarını otomatik kapat
+    if (item.evalStatus === "NORMAL" || item.evalStatus === "TOLERABLE") {
       const openCases = await MilyemDeviationCase.findAll({
         where: { orderNo: cleanOrder, status: "OPEN" },
       });
@@ -145,8 +145,14 @@ export const syncDeviationCasesFromOrders = async (
         await openCase.update({
           status: "RESOLVED_RETEST",
           resolutionType: "RETEST_NORMAL",
-          resolutionNote: `Son ZLABR ölçümü (${Number(item.labMilyem ?? 0).toFixed(1)} milyem) tolerans içi (Normal) geldiği için otomatik kapatıldı.`,
-          resolvedBy: "Sistem (ZLABR Normal)",
+          resolutionNote:
+            item.evalStatus === "TOLERABLE"
+              ? `Son ZLABR ölçümü (${Number(item.labMilyem ?? 0).toFixed(1)} milyem, fark < 0,5) tolere edilebilir sınırda olduğu için otomatik kapatıldı.`
+              : `Son ZLABR ölçümü (${Number(item.labMilyem ?? 0).toFixed(1)} milyem) tolerans içi (Normal) geldiği için otomatik kapatıldı.`,
+          resolvedBy:
+            item.evalStatus === "TOLERABLE"
+              ? "Sistem (ZLABR Tolere)"
+              : "Sistem (ZLABR Normal)",
           resolvedAt: new Date(),
         });
         autoResolvedCount++;

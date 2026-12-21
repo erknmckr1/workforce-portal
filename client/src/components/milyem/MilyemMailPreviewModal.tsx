@@ -320,7 +320,7 @@ function MilyemMailPreviewModalForm({
                           {formatMilyem(o.labMilyem, 1)}
                         </td>
                         <td className="py-1.5 px-2 text-right font-mono font-bold">
-                          {formatDiff(o.fark, 2)}
+                          {formatDiff(o.fark)}
                         </td>
                         <td className="py-1.5 px-2 text-[11px] text-muted-foreground whitespace-nowrap">
                           {formatRuleSummary(o.appliedRule)}
@@ -379,7 +379,7 @@ function MilyemMailPreviewModalForm({
                             {formatMilyem(c.labMilyem, 1)}
                           </td>
                           <td className="py-1.5 px-2 text-right font-mono font-bold">
-                            {formatDiff(c.fark, 2)}
+                            {formatDiff(c.fark)}
                           </td>
                           <td className="py-1.5 px-2 font-mono text-[11px] text-muted-foreground">
                             {formatShortDate(c.firstNotifiedAt)}
