@@ -166,7 +166,6 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
   const { confirm } = useConfirm();
 
   const [globalSearch, setGlobalSearch] = useState("");
-  const [personelFilter, setPersonelFilter] = useState("");
   const [grupFilter, setGrupFilter] = useState("");
   const [onlyWarnings, setOnlyWarnings] = useState(false);
 
@@ -353,9 +352,6 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
     const q = globalSearch.trim().toLocaleLowerCase("tr-TR");
     return workcenters
       .map((wc) => {
-        if (personelFilter && !wc.personelList.includes(personelFilter)) {
-          return null;
-        }
         if (grupFilter === "__NONE__") {
           if (wc.grupList.length > 0) return null;
         } else if (grupFilter && !wc.grupList.includes(grupFilter)) {
@@ -398,7 +394,7 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
         (item): item is { wc: WorkcenterGroup; matchedYzCount: number } =>
           item !== null
       );
-  }, [workcenters, globalSearch, personelFilter, grupFilter, onlyWarnings]);
+  }, [workcenters, globalSearch, grupFilter, onlyWarnings]);
 
   const activeWorkcenter = useMemo(
     () => workcenters.find((w) => w.isyeriNo === selectedIsyeri) || null,
@@ -445,17 +441,6 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
     };
   }, [workcenters, rows.length]);
 
-  // Personel başına masa adedi
-  const personelDeskCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const w of workcenters) {
-      for (const p of w.personelList) {
-        counts.set(p, (counts.get(p) || 0) + 1);
-      }
-    }
-    return counts;
-  }, [workcenters]);
-
   // --- MUTATIONS ---
   const saveMutation = useMutation({
     mutationFn: async (payload: FormState) => {
@@ -482,6 +467,7 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
     onSuccess: (res, vars) => {
       toast.success(res?.message || "Kayıt kaydedildi.");
       queryClient.invalidateQueries({ queryKey: ["orme-tablo"] });
+      queryClient.invalidateQueries({ queryKey: ["orme-workload"] });
       setFormOpen(false);
       if (vars.isyeriNo.trim()) {
         setSelectedIsyeri(vars.isyeriNo.trim().toUpperCase());
@@ -505,6 +491,7 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
     onSuccess: (res) => {
       toast.success(res?.message || "İşyeri bilgileri güncellendi.");
       queryClient.invalidateQueries({ queryKey: ["orme-tablo"] });
+      queryClient.invalidateQueries({ queryKey: ["orme-workload"] });
       setIsBulkEditing(false);
     },
     onError: (err: any) => {
@@ -520,6 +507,7 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
     onSuccess: (res) => {
       toast.success(res?.message || "Kayıt silindi.");
       queryClient.invalidateQueries({ queryKey: ["orme-tablo"] });
+      queryClient.invalidateQueries({ queryKey: ["orme-workload"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || "Kayıt silinemedi.");
@@ -734,12 +722,11 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
                 <strong className="text-foreground">{filteredWorkcenters.length}</strong> /{" "}
                 {totalStats.workcenterCount} masa
               </span>
-              {(globalSearch || personelFilter || grupFilter || onlyWarnings) && (
+              {(globalSearch || grupFilter || onlyWarnings) && (
                 <button
                   type="button"
                   onClick={() => {
                     setGlobalSearch("");
-                    setPersonelFilter("");
                     setGrupFilter("");
                     setOnlyWarnings(false);
                   }}
@@ -749,41 +736,6 @@ export default function OrmeGrupSetModal({ open, onClose }: OrmeGrupSetModalProp
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Personel Renkli Hızlı Filtre Chip'leri */}
-          <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-0.5">
-            <button
-              type="button"
-              onClick={() => setPersonelFilter("")}
-              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
-                personelFilter === ""
-                  ? "bg-foreground text-background border-foreground"
-                  : "bg-card text-muted-foreground border-border hover:text-foreground"
-              }`}
-            >
-              Tüm Ekipler ({totalStats.workcenterCount})
-            </button>
-            {filterOptions.personels.map((p) => {
-              const pal = getPalette(p);
-              const active = personelFilter === p;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPersonelFilter(active ? "" : p)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                    active
-                      ? `${pal.pill} ring-2 ring-offset-1 ring-offset-background ring-current`
-                      : "bg-card text-muted-foreground border-border hover:text-foreground"
-                  }`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${pal.dot}`} />
-                  {p}
-                  <span className="opacity-70">({personelDeskCounts.get(p) || 0})</span>
-                </button>
-              );
-            })}
           </div>
         </div>
 

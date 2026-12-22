@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
-import { Op } from "sequelize";
+import { Op, QueryTypes } from "sequelize";
+import sequelize from "../config/database";
 import OrmeTablo from "../models/OrmeTablo";
 
 function getActorLabel(req: Request): string {
@@ -223,5 +224,175 @@ export const deleteOrmeTabloRow = async (req: Request, res: Response) => {
   } catch (error) {
     console.error("deleteOrmeTabloRow Hatası:", error);
     return res.status(500).json({ message: "Kayıt silinemedi." });
+  }
+};
+
+interface SapAcikSiparisRaw {
+  SiparisNo: string;
+  Isyeri: string;
+  Mip: string;
+  IsyeriAdi: string | null;
+  Malzeme: string | null;
+  MalzemeTanimi: string | null;
+  MusteriSiparis: string | null;
+  Kalem: string | null;
+  Musteri: string | null;
+  YaratmaTarihi: string | Date | null;
+  PlanBaslama: string | Date | null;
+  PlanBitis: string | Date | null;
+  Hedef: number;
+  Teslim: number;
+  Kalan: number | null;
+  IsyeriBakiye: number;
+  BakiyeOrani: number | null;
+  Birim: string | null;
+  DoluIsyerleri: string | null;
+  Aktif: boolean | number;
+  IlkAktarim: string | Date | null;
+  SonAktarim: string | Date | null;
+}
+
+function extractBaseKod(malzeme: string | null | undefined): string {
+  if (!malzeme) return "";
+  const trimmed = String(malzeme).trim().toUpperCase();
+  if (!trimmed) return "";
+  const dashIdx = trimmed.indexOf("-");
+  if (dashIdx > 0) return trimmed.slice(0, dashIdx);
+  return trimmed.slice(0, 8);
+}
+
+// GET /api/orme-tablo/workload
+// MES.dbo.SAP_AcikSiparis (Aktif=1) kayıtlarını dbo.orme_tablo ile eşleştirerek canlı işyükü döner
+export const getOrmeWorkload = async (req: Request, res: Response) => {
+  try {
+    const includePassive = req.query.includePassive === "true";
+
+    const [sapRows, ormeRows] = await Promise.all([
+      sequelize.query<SapAcikSiparisRaw>(
+        `
+        SELECT
+          SiparisNo,
+          Isyeri,
+          Mip,
+          IsyeriAdi,
+          Malzeme,
+          MalzemeTanimi,
+          MusteriSiparis,
+          Kalem,
+          Musteri,
+          YaratmaTarihi,
+          PlanBaslama,
+          PlanBitis,
+          Hedef,
+          Teslim,
+          Kalan,
+          IsyeriBakiye,
+          BakiyeOrani,
+          Birim,
+          DoluIsyerleri,
+          Aktif,
+          IlkAktarim,
+          SonAktarim
+        FROM MES.dbo.SAP_AcikSiparis
+        ${includePassive ? "" : "WHERE Aktif = 1"}
+        ORDER BY Hedef DESC, PlanBitis ASC
+        `,
+        { type: QueryTypes.SELECT }
+      ),
+      OrmeTablo.findAll({
+        where: { isActive: true },
+        raw: true,
+      }),
+    ]);
+
+    const byKod = new Map<string, (typeof ormeRows)[number]>();
+    for (const row of ormeRows) {
+      if (row.kod) {
+        byKod.set(String(row.kod).trim().toUpperCase(), row);
+      }
+    }
+
+    let lastSyncAt: string | null = null;
+    let lastSyncTs = 0;
+
+    const orders = sapRows.map((s) => {
+      const malzeme = s.Malzeme ? String(s.Malzeme).trim() : "";
+      const baseKod = extractBaseKod(malzeme);
+      const match =
+        byKod.get(baseKod) ||
+        byKod.get(malzeme.slice(0, 8).toUpperCase()) ||
+        null;
+
+      if (s.SonAktarim) {
+        const dt = new Date(s.SonAktarim);
+        if (!Number.isNaN(dt.getTime()) && dt.getTime() > lastSyncTs) {
+          lastSyncTs = dt.getTime();
+          lastSyncAt = dt.toISOString();
+        }
+      }
+
+      const hedef = Number(s.Hedef) || 0;
+      const teslim = Number(s.Teslim) || 0;
+      const kalan = s.Kalan !== null && s.Kalan !== undefined ? Number(s.Kalan) : Math.max(hedef - teslim, 0);
+      const isyeriBakiye = Number(s.IsyeriBakiye) || 0;
+      const bakiyeOrani =
+        s.BakiyeOrani !== null && s.BakiyeOrani !== undefined
+          ? Number(s.BakiyeOrani)
+          : null;
+      const ormeSuresi =
+        match && match.ormeSuresiDk1000gr !== null && match.ormeSuresiDk1000gr !== undefined
+          ? Number(match.ormeSuresiDk1000gr)
+          : null;
+
+      return {
+        siparisNo: String(s.SiparisNo || "").trim(),
+        sapIsyeri: String(s.Isyeri || "").trim(),
+        sapIsyeriAdi: s.IsyeriAdi ? String(s.IsyeriAdi).trim() : "",
+        mip: String(s.Mip || "").trim(),
+        malzeme,
+        baseKod,
+        malzemeTanimi: s.MalzemeTanimi ? String(s.MalzemeTanimi).trim() : "",
+        musteriSiparis: s.MusteriSiparis ? String(s.MusteriSiparis).trim() : "",
+        kalem: s.Kalem ? String(s.Kalem).trim() : "",
+        musteri: s.Musteri ? String(s.Musteri).trim() : "",
+        yaratmaTarihi: s.YaratmaTarihi,
+        planBaslama: s.PlanBaslama,
+        planBitis: s.PlanBitis,
+        hedef,
+        teslim,
+        kalan,
+        isyeriBakiye,
+        bakiyeOrani,
+        birim: s.Birim ? String(s.Birim).trim() : "GR",
+        doluIsyerleri: s.DoluIsyerleri ? String(s.DoluIsyerleri).trim() : "",
+        aktif: Boolean(s.Aktif),
+        sonAktarim: s.SonAktarim,
+        // orme_tablo eşleşmesi
+        matched: Boolean(match && match.isyeriNo),
+        ormeIsyeriNo: match?.isyeriNo ? String(match.isyeriNo).trim() : null,
+        makineNo: match?.makineNo ? String(match.makineNo).trim() : null,
+        yeniSetNo:
+          match && match.yeniSetNo !== null && match.yeniSetNo !== undefined
+            ? Number(match.yeniSetNo)
+            : null,
+        yeniSetAciklama: match?.yeniSetAciklama
+          ? String(match.yeniSetAciklama).trim()
+          : null,
+        personel: match?.personel ? String(match.personel).trim() : null,
+        grupAdi: match?.grupAdi ? String(match.grupAdi).trim() : null,
+        ormeSuresiDk1000gr: ormeSuresi,
+      };
+    });
+
+    return res.json({
+      lastSyncAt,
+      totalCount: orders.length,
+      orders,
+    });
+  } catch (error) {
+    console.error("getOrmeWorkload Hatası:", error);
+    return res
+      .status(500)
+      .json({ message: "SAP açık sipariş iş yükü verisi yüklenemedi." });
   }
 };

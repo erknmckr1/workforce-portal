@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   getAllOrmeTablo,
+  getOrmeWorkload,
   createOrmeTabloRow,
   updateOrmeTabloRow,
   bulkUpdateWorkcenter,
@@ -13,6 +14,7 @@ const router = Router();
 router.use(requireAuth, requirePermission("mes.screens"));
 
 router.get("/", getAllOrmeTablo);
+router.get("/workload", getOrmeWorkload);
 router.post("/", createOrmeTabloRow);
 router.patch("/bulk-workcenter", bulkUpdateWorkcenter);
 router.put("/:id", updateOrmeTabloRow);
