@@ -11,7 +11,7 @@ import { requireAuth, requirePermission } from "../middlewares/authMiddleware";
 
 const router = Router();
 
-router.use(requireAuth, requirePermission("mes.screens"));
+router.use(requireAuth, requirePermission("reports.orme_isyuku"));
 
 router.get("/", getAllOrmeTablo);
 router.get("/workload", getOrmeWorkload);

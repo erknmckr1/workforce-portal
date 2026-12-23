@@ -262,7 +262,7 @@ function extractBaseKod(malzeme: string | null | undefined): string {
 }
 
 // GET /api/orme-tablo/workload
-// MES.dbo.SAP_AcikSiparis (Aktif=1) kayıtlarını dbo.orme_tablo ile eşleştirerek canlı işyükü döner
+// MDSSAP.dbo.SAP_AcikSiparis (Aktif=1) kayıtlarını dbo.orme_tablo ile eşleştirerek canlı işyükü döner
 export const getOrmeWorkload = async (req: Request, res: Response) => {
   try {
     const includePassive = req.query.includePassive === "true";
@@ -293,7 +293,7 @@ export const getOrmeWorkload = async (req: Request, res: Response) => {
           Aktif,
           IlkAktarim,
           SonAktarim
-        FROM MES.dbo.SAP_AcikSiparis
+        FROM MDSSAP.dbo.SAP_AcikSiparis
         ${includePassive ? "" : "WHERE Aktif = 1"}
         ORDER BY Hedef DESC, PlanBitis ASC
         `,
@@ -306,11 +306,78 @@ export const getOrmeWorkload = async (req: Request, res: Response) => {
     ]);
 
     const byKod = new Map<string, (typeof ormeRows)[number]>();
+    // 347 fiziksel makine kataloğu (boş / dolu makine şeması için)
+    const machineMap = new Map<
+      string,
+      {
+        machineNo: string;
+        isyeriSet: Set<string>;
+        personelSet: Set<string>;
+        setSummarySet: Set<string>;
+        groupMachinesSet: Set<string>;
+        totalDefinedYz: number;
+        isMultiMachineGroup: boolean;
+      }
+    >();
+
     for (const row of ormeRows) {
       if (row.kod) {
         byKod.set(String(row.kod).trim().toUpperCase(), row);
       }
+
+      if (row.makineNo) {
+        const parts = String(row.makineNo)
+          .split(/[-,/]+/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const isMulti = parts.length > 1;
+
+        for (const m of parts) {
+          let entry = machineMap.get(m);
+          if (!entry) {
+            entry = {
+              machineNo: m,
+              isyeriSet: new Set<string>(),
+              personelSet: new Set<string>(),
+              setSummarySet: new Set<string>(),
+              groupMachinesSet: new Set<string>(),
+              totalDefinedYz: 0,
+              isMultiMachineGroup: false,
+            };
+            machineMap.set(m, entry);
+          }
+          entry.totalDefinedYz += 1;
+          if (row.isyeriNo) entry.isyeriSet.add(String(row.isyeriNo).trim());
+          if (row.personel) entry.personelSet.add(String(row.personel).trim());
+          if (row.yeniSetAciklama && entry.setSummarySet.size < 6) {
+            entry.setSummarySet.add(String(row.yeniSetAciklama).trim());
+          }
+          if (isMulti) {
+            entry.isMultiMachineGroup = true;
+            for (const gm of parts) entry.groupMachinesSet.add(gm);
+          }
+        }
+      }
     }
+
+    const machinesCatalog = Array.from(machineMap.values())
+      .map((m) => ({
+        machineNo: m.machineNo,
+        isyeriNos: Array.from(m.isyeriSet).sort((a, b) => a.localeCompare(b, "tr")),
+        personels: Array.from(m.personelSet).sort((a, b) => a.localeCompare(b, "tr")),
+        setSummaries: Array.from(m.setSummarySet),
+        totalDefinedYz: m.totalDefinedYz,
+        isMultiMachineGroup: m.isMultiMachineGroup,
+        groupMachines: Array.from(m.groupMachinesSet).sort(
+          (a, b) => Number(a) - Number(b) || a.localeCompare(b, "tr")
+        ),
+      }))
+      .sort((a, b) => {
+        const na = Number(a.machineNo);
+        const nb = Number(b.machineNo);
+        if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+        return a.machineNo.localeCompare(b.machineNo, "tr");
+      });
 
     let lastSyncAt: string | null = null;
     let lastSyncTs = 0;
@@ -388,6 +455,7 @@ export const getOrmeWorkload = async (req: Request, res: Response) => {
       lastSyncAt,
       totalCount: orders.length,
       orders,
+      machinesCatalog,
     });
   } catch (error) {
     console.error("getOrmeWorkload Hatası:", error);

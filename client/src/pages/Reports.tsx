@@ -1,4 +1,4 @@
-import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical, Layers, AlertTriangle } from "lucide-react";
+import { Clock, ArrowRight, FileBarChart2, ShieldCheck, FlaskConical, Layers, AlertTriangle, BarChart3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "@/store/authStore";
 import { hasPermission } from "@/lib/permissions";
@@ -29,6 +29,17 @@ const Reports = () => {
       color: "border-amber-500/20 bg-amber-500/5",
       path: "/milyem-kontrol",
       permission: "reports.milyem",
+    },
+    {
+      id: "orme-isyuku",
+      title: "Örme İş Yükü",
+      description:
+        "Canlı SAP açık sipariş işyeri yükü, termin aciliyet analizi, 347 makine doluluk şeması ve örme set/gruplama yönetimi.",
+      icon: <BarChart3 className="text-sky-500" size={32} />,
+      status: "Aktif",
+      color: "border-sky-500/20 bg-sky-500/5",
+      path: "/reports/orme-isyuku",
+      permission: "reports.orme_isyuku",
     },
     {
       id: "parti-raporu",

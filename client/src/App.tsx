@@ -199,16 +199,17 @@ function App() {
               <Route path="/mes-measurements" element={<MeasurementMonitoring />} />
             </Route>
 
-            {/* 2.8.2 Örme İş Yükü - Bağımsız Terminal Layout ile */}
+            {/* 2.8.2 Örme İş Yükü - Yetki Korumalı (reports.orme_isyuku) */}
             <Route
               element={
                 <AuthLayoutWrapper>
-                  <ProtectedRoute requiredPermission="mes.screens" />
+                  <ProtectedRoute requiredPermission="reports.orme_isyuku" />
                 </AuthLayoutWrapper>
               }
             >
               <Route element={<OrmeIsYukuLayout />}>
                 <Route path="/orme-isyuku" element={<OrmeIsYukuPage />} />
+                <Route path="/reports/orme-isyuku" element={<OrmeIsYukuPage />} />
               </Route>
             </Route>
 

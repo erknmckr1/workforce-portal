@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import { BarChart3, Layers } from "lucide-react";
 import TerminalHeader from "./TerminalHeader";
 import OrmeGrupSetModal from "@/components/orme/OrmeGrupSetModal";
@@ -9,7 +9,9 @@ export interface OrmeIsYukuOutletContext {
 }
 
 export default function OrmeIsYukuLayout() {
+  const location = useLocation();
   const [isGrupSetModalOpen, setIsGrupSetModalOpen] = useState(false);
+  const isFromReports = location.pathname.startsWith("/reports/");
 
   return (
     <div className="flex flex-col h-screen w-screen min-w-full bg-background overflow-hidden relative">
@@ -19,8 +21,8 @@ export default function OrmeIsYukuLayout() {
         badgeText="Üretim Planlama"
         icon={<BarChart3 size={16} />}
         accentColor="blue"
-        backUrl="/mes-screens"
-        backLabel="Üretim Ekranları"
+        backUrl={isFromReports ? "/reports" : "/mes-screens"}
+        backLabel={isFromReports ? "Raporlar" : "Üretim Ekranları"}
         showKioskButton={false}
         customAction={{
           label: "Gruplama & Set Yönetimi",

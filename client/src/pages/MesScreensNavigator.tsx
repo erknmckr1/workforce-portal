@@ -1,5 +1,7 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuthStore } from "@/store/authStore";
+import { hasPermission } from "@/lib/permissions";
 import {
   Settings,
   Droplets,
@@ -158,6 +160,11 @@ const screens: ScreenCard[] = [
 
 const MesScreensNavigator = () => {
   const navigate = useNavigate();
+  const { user } = useAuthStore();
+
+  const visibleScreens = screens.filter((s) =>
+    s.id === "orme-isyuku" ? hasPermission(user, "reports.orme_isyuku") : true
+  );
 
   return (
     <div className="flex flex-col space-y-8">
@@ -182,7 +189,7 @@ const MesScreensNavigator = () => {
 
       {/* Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-        {screens.map((screen) => (
+        {visibleScreens.map((screen) => (
           <button
             key={screen.id}
             onClick={() => {

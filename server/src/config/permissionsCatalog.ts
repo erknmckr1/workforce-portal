@@ -51,6 +51,13 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     description: "Tambır, Çt1, Kurutma ve Eritme aşama süre raporu (/parti-raporu)",
   },
   {
+    code: "reports.orme_isyuku",
+    module: "reports",
+    moduleLabel: "Raporlar & Analiz",
+    label: "Örme İş Yükü",
+    description: "SAP açık sipariş işyeri yükü, 347 makine doluluk şeması ve örme set yönetimi (/reports/orme-isyuku)",
+  },
+  {
     code: "reports.export_data",
     module: "reports",
     moduleLabel: "Raporlar & Analiz",
@@ -278,6 +285,7 @@ export const DEFAULT_ROLE_PERMISSIONS_BY_NAME: Record<string, string[]> = {
     "reports.personnel_movement",
     "reports.scrap",
     "reports.parti_takibi",
+    "reports.orme_isyuku",
     "reports.export_data",
     "settings.food_menu",
     "settings.phone_directory",
@@ -298,6 +306,7 @@ export const DEFAULT_ROLE_PERMISSIONS_BY_NAME: Record<string, string[]> = {
     "reports.personnel_movement",
     "reports.scrap",
     "reports.parti_takibi",
+    "reports.orme_isyuku",
     "reports.export_data",
     "settings.food_menu",
     "settings.phone_directory",
@@ -354,6 +363,7 @@ export const DEFAULT_ROLE_PERMISSIONS_BY_NAME: Record<string, string[]> = {
     "reports.personnel_movement",
     "reports.scrap",
     "reports.parti_takibi",
+    "reports.orme_isyuku",
     "reports.export_data",
   ],
   "Bilgi İşlem": [

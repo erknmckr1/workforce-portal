@@ -20,7 +20,6 @@ import {
   List,
   Monitor,
   Flame,
-  Filter,
 } from "lucide-react";
 import apiClient from "@/lib/api";
 import { toast } from "sonner";
@@ -34,6 +33,11 @@ import {
   type SplitChartDatum,
   type TopSetDatum,
 } from "@/components/orme/OrmeWorkloadCharts";
+import {
+  OrmeMachineSchemaModal,
+  type MachineCatalogItem,
+  type EnrichedMachine,
+} from "@/components/orme/OrmeMachineSchema";
 
 interface WorkloadOrder {
   siparisNo: string;
@@ -72,6 +76,7 @@ interface WorkloadResponse {
   lastSyncAt: string | null;
   totalCount: number;
   orders: WorkloadOrder[];
+  machinesCatalog?: MachineCatalogItem[];
 }
 
 type MetricKey = "hedef" | "kalan" | "isyeriBakiye" | "estHours";
@@ -82,9 +87,9 @@ const METRIC_META: Record<
   MetricKey,
   { label: string; short: string; unit: string }
 > = {
-  hedef: { label: "Hedef Miktar", short: "Hedef (gr)", unit: "gr" },
-  kalan: { label: "Kalan Miktar", short: "Kalan (gr)", unit: "gr" },
-  isyeriBakiye: { label: "İşyeri Bakiye", short: "Bakiye (gr)", unit: "gr" },
+  hedef: { label: "Hedef Miktar", short: "Hedef", unit: "gr" },
+  kalan: { label: "Kalan Miktar", short: "Kalan", unit: "gr" },
+  isyeriBakiye: { label: "İşyeri Bakiye", short: "Bakiye", unit: "gr" },
   estHours: { label: "Tahmini Örme Süresi", short: "Süre (saat)", unit: "saat" },
 };
 
@@ -237,10 +242,12 @@ export default function OrmeIsYukuPage() {
   const [sapDeptFilter, setSapDeptFilter] = useState<string>("");
   const [doluFilter, setDoluFilter] = useState<string>("");
   const [urgencyFilter, setUrgencyFilter] = useState<string>("");
+  const [orderSearch, setOrderSearch] = useState<string>("");
   const [listSearch, setListSearch] = useState<string>("");
   const [selectedWorkcenterKey, setSelectedWorkcenterKey] = useState<string | null>(
     null
   );
+  const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [selectedSetFilter, setSelectedSetFilter] = useState<string>("ALL");
   const [copiedOrders, setCopiedOrders] = useState(false);
 
@@ -351,13 +358,27 @@ export default function OrmeIsYukuPage() {
 
   // Tüm aktif filtreler uygulanmış siparişler
   const filteredOrders = useMemo(() => {
+    const orderTokens = orderSearch
+      .trim()
+      .toLocaleLowerCase("tr-TR")
+      .split(/[\s,;]+/)
+      .filter(Boolean);
+
     return baseFilteredOrders.filter((o) => {
       if (urgencyFilter) {
         if (getUrgencyBucket(o.planBitis) !== urgencyFilter) return false;
       }
+      if (orderTokens.length > 0) {
+        const sip = o.siparisNo.toLocaleLowerCase("tr-TR");
+        const msip = (o.musteriSiparis || "").toLocaleLowerCase("tr-TR");
+        const matchedAny = orderTokens.some(
+          (tok) => sip.includes(tok) || (msip && msip.includes(tok))
+        );
+        if (!matchedAny) return false;
+      }
       return true;
     });
-  }, [baseFilteredOrders, urgencyFilter]);
+  }, [baseFilteredOrders, urgencyFilter, orderSearch]);
 
   // 3 ANALİTİK GRAFİK VERİSİ (Recharts)
   const analyticsData = useMemo(() => {
@@ -706,6 +727,81 @@ export default function OrmeIsYukuPage() {
     [aggregated.list, selectedWorkcenterKey]
   );
 
+  // 347 Fiziksel Makine Şeması: tüm makineler + canlı SAP sipariş eşleşmesi
+  const enrichedMachines = useMemo<EnrichedMachine[]>(() => {
+    const catalog = workload?.machinesCatalog || [];
+    const ordersByMachine = new Map<string, WorkloadOrder[]>();
+
+    for (const o of filteredOrders) {
+      if (!o.makineNo) continue;
+      const parts = String(o.makineNo)
+        .split(/[-,/]+/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      for (const mNo of parts) {
+        const list = ordersByMachine.get(mNo);
+        if (list) list.push(o);
+        else ordersByMachine.set(mNo, [o]);
+      }
+    }
+
+    return catalog.map((item) => {
+      const mOrders = ordersByMachine.get(item.machineNo) || [];
+      let totalValue = 0;
+      let totalHedef = 0;
+      let totalKalan = 0;
+      let totalBakiye = 0;
+      let estHours = 0;
+      let overdueCount = 0;
+      let nearestPlanBitis: string | null = null;
+      let nearestDays: number | null = null;
+
+      for (const o of mOrders) {
+        totalValue += getOrderMetricValue(o, metric);
+        totalHedef += o.hedef;
+        totalKalan += o.kalan;
+        totalBakiye += o.isyeriBakiye;
+        estHours += getOrderEstHours(o);
+        const days = getDaysUntil(o.planBitis);
+        if (days !== null && days < 0) overdueCount++;
+        if (days !== null && (nearestDays === null || days < nearestDays)) {
+          nearestDays = days;
+          nearestPlanBitis = o.planBitis;
+        }
+      }
+
+      const sortedOrders = [...mOrders].sort(
+        (a, b) => getOrderMetricValue(b, metric) - getOrderMetricValue(a, metric)
+      );
+
+      const status: EnrichedMachine["status"] =
+        mOrders.length === 0
+          ? "idle"
+          : overdueCount > 0
+            ? "overdue"
+            : "active";
+
+      return {
+        ...item,
+        status,
+        orders: sortedOrders,
+        totalValue,
+        totalHedef,
+        totalKalan,
+        totalBakiye,
+        estHours,
+        overdueCount,
+        nearestPlanBitis,
+        nearestDays,
+      };
+    });
+  }, [workload?.machinesCatalog, filteredOrders, metric]);
+
+  const activeMachineCount = useMemo(
+    () => enrichedMachines.filter((m) => m.status !== "idle").length,
+    [enrichedMachines]
+  );
+
   const activeDetailSets = useMemo(() => {
     if (!activeWc) return [];
     if (selectedSetFilter === "ALL") return activeWc.sets;
@@ -746,13 +842,14 @@ export default function OrmeIsYukuPage() {
   };
 
   const hasActiveFilter = Boolean(
-    sapDeptFilter || doluFilter || urgencyFilter || listSearch
+    sapDeptFilter || doluFilter || urgencyFilter || orderSearch.trim() || listSearch
   );
 
   const clearAllFilters = () => {
     setSapDeptFilter("");
     setDoluFilter("");
     setUrgencyFilter("");
+    setOrderSearch("");
     setListSearch("");
   };
 
@@ -768,156 +865,153 @@ export default function OrmeIsYukuPage() {
 
   return (
     <div className="flex flex-col space-y-4 w-full pb-8">
-      {/* ÜST KONTROL & FİLTRE BARI */}
-      <div className="p-3.5 rounded-2xl bg-card border border-border shadow-xs flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Canlı SAP Durumu */}
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                SAP Canlı
-              </span>
-              <span className="text-muted-foreground hidden md:inline">
-                · {formatDateTimeTR(workload?.lastSyncAt)}
-              </span>
-            </div>
+      {/* ÜST KONTROL & FİLTRE BARI (TEK SATIR KOMPAKT) */}
+      <div className="px-3 py-2 rounded-2xl bg-card border border-border shadow-xs flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 min-w-0">
+          {/* Canlı SAP Durumu */}
+          <div
+            title={`Son SAP Aktarımı: ${formatDateTimeTR(workload?.lastSyncAt)}`}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] shrink-0 whitespace-nowrap"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="font-bold text-emerald-700 dark:text-emerald-300">
+              SAP Canlı
+            </span>
+            <span className="text-muted-foreground hidden 2xl:inline">
+              · {formatDateTimeTR(workload?.lastSyncAt)}
+            </span>
+          </div>
 
-            {/* Metrik Seçici (Gramaj & Tahmini Saat) */}
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-muted border border-border">
-              {(["hedef", "kalan", "isyeriBakiye", "estHours"] as MetricKey[]).map(
-                (m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMetric(m)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      metric === m
-                        ? "bg-blue-600 text-white shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {METRIC_META[m].short}
-                  </button>
-                )
-              )}
-            </div>
+          {/* Metrik Seçici (Gramaj & Tahmini Saat) */}
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-muted border border-border shrink-0">
+            {(["hedef", "kalan", "isyeriBakiye", "estHours"] as MetricKey[]).map(
+              (m) => (
+                <button
+                  key={m}
+                  type="button"
+                  title={`${METRIC_META[m].label} (${METRIC_META[m].unit})`}
+                  onClick={() => setMetric(m)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    metric === m
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {METRIC_META[m].short}
+                </button>
+              )
+            )}
+          </div>
 
-            {/* Bölüm (201 / 401) */}
-            <div className="inline-flex items-center p-0.5 rounded-xl bg-muted border border-border">
+          {/* Bölüm (201 / 401) */}
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-muted border border-border shrink-0">
+            <button
+              type="button"
+              onClick={() => setSapDeptFilter("")}
+              className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                sapDeptFilter === ""
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Tümü ({allOrders.length})
+            </button>
+            {filterOptions.depts.map(([code, info]) => (
               <button
+                key={code}
                 type="button"
-                onClick={() => setSapDeptFilter("")}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  sapDeptFilter === ""
+                onClick={() => setSapDeptFilter(code)}
+                className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  sapDeptFilter === code
                     ? "bg-foreground text-background"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Tümü ({allOrders.length})
+                {info.name} ({info.count})
               </button>
-              {filterOptions.depts.map(([code, info]) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setSapDeptFilter(code)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    sapDeptFilter === code
-                      ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {info.name} ({info.count})
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={doluFilter}
-              onChange={(e) => setDoluFilter(e.target.value)}
-              aria-label="Dolu işyeri filtresi"
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-background border border-border focus:outline-none focus:border-blue-500 max-w-[185px]"
-            >
-              <option value="">Dolu İşyeri: Tümü</option>
-              {filterOptions.doluList.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={urgencyFilter}
-              onChange={(e) => setUrgencyFilter(e.target.value)}
-              aria-label="Termin filtresi"
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-background border border-border focus:outline-none focus:border-blue-500"
-            >
-              <option value="">Termin: Tümü</option>
-              {(Object.keys(URGENCY_META) as UrgencyBucket[]).map((k) => (
-                <option key={k} value={k}>
-                  {URGENCY_META[k].label}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => refetch()}
-              disabled={isFetching}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw size={14} className={isFetching ? "animate-spin" : ""} />
-              Yenile
-            </button>
+            ))}
           </div>
         </div>
 
-        {/* Aktif Cross-Filter Rozetleri */}
-        {hasActiveFilter && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60 text-[11px]">
-            <span className="inline-flex items-center gap-1 text-muted-foreground font-bold mr-1">
-              <Filter size={12} />
-              Aktif Filtreler:
-            </span>
-            {sapDeptFilter && (
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 shrink-0">
+          {/* Sipariş No Özel Arama */}
+          <div className="relative w-40">
+            <Search
+              size={13}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+            />
+            <input
+              type="text"
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+              placeholder="Sipariş No ara..."
+              aria-label="Sipariş numarası ile ara"
+              title="Tek sipariş veya virgül/boşlukla birden fazla sipariş no girebilirsiniz"
+              className="w-full pl-7 pr-6 py-1 text-[11px] font-mono font-semibold rounded-lg bg-background border border-border focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500"
+            />
+            {orderSearch && (
               <button
                 type="button"
-                onClick={() => setSapDeptFilter("")}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 font-bold cursor-pointer"
+                onClick={() => setOrderSearch("")}
+                title="Sipariş aramasını temizle"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                Bölüm: {sapDeptFilter} <X size={11} />
+                <X size={12} />
               </button>
             )}
-            {urgencyFilter && (
-              <button
-                type="button"
-                onClick={() => setUrgencyFilter("")}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold cursor-pointer"
-              >
-                Termin: {URGENCY_META[urgencyFilter as UrgencyBucket]?.label}{" "}
-                <X size={11} />
-              </button>
-            )}
-            {doluFilter && (
-              <button
-                type="button"
-                onClick={() => setDoluFilter("")}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted text-foreground font-bold cursor-pointer"
-              >
-                Dolu: {doluFilter} <X size={11} />
-              </button>
-            )}
+          </div>
+
+          <select
+            value={doluFilter}
+            onChange={(e) => setDoluFilter(e.target.value)}
+            aria-label="Dolu işyeri filtresi"
+            className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-background border border-border focus:outline-none focus:border-blue-500 max-w-[145px]"
+          >
+            <option value="">Dolu İşyeri: Tümü</option>
+            {filterOptions.doluList.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={urgencyFilter}
+            onChange={(e) => setUrgencyFilter(e.target.value)}
+            aria-label="Termin filtresi"
+            className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-background border border-border focus:outline-none focus:border-blue-500"
+          >
+            <option value="">Termin: Tümü</option>
+            {(Object.keys(URGENCY_META) as UrgencyBucket[]).map((k) => (
+              <option key={k} value={k}>
+                {URGENCY_META[k].label}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilter && (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="ml-auto text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer"
+              title="Tüm filtreleri temizle"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/25 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
-              Tümünü Temizle
+              <X size={12} />
+              Temizle
             </button>
-          </div>
-        )}
+          )}
+
+          <button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            title="SAP Verilerini Yenile"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background hover:bg-muted text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+          >
+            <RefreshCw size={13} className={isFetching ? "animate-spin" : ""} />
+            Yenile
+          </button>
+        </div>
       </div>
 
       {/* YÜKLENİYOR / HATA */}
@@ -1132,32 +1226,48 @@ export default function OrmeIsYukuPage() {
                   </p>
                 </div>
 
-                {/* Görünüm Geçişi: Canlı Masalar / Liste */}
-                <div className="inline-flex items-center p-0.5 rounded-xl bg-muted border border-border shrink-0">
+                {/* Görünüm Geçişi + Makine Şeması Modal Butonu */}
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setViewMode("desks")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      viewMode === "desks"
-                        ? "bg-card text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
+                    onClick={() => setMachineModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                   >
-                    <LayoutGrid size={13} />
-                    Masalar
+                    <Cpu size={13} />
+                    Makine Şeması
+                    {enrichedMachines.length > 0 && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/20 font-mono">
+                        {activeMachineCount}/{enrichedMachines.length}
+                      </span>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("split")}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      viewMode === "split"
-                        ? "bg-card text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <List size={13} />
-                    Liste
-                  </button>
+
+                  <div className="inline-flex items-center p-0.5 rounded-xl bg-muted border border-border">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("desks")}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        viewMode === "desks"
+                          ? "bg-card text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <LayoutGrid size={13} />
+                      Masalar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("split")}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        viewMode === "split"
+                          ? "bg-card text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <List size={13} />
+                      Liste
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1745,12 +1855,24 @@ export default function OrmeIsYukuPage() {
           />
 
           <p className="text-[11px] text-muted-foreground px-1">
-            Kaynak: <code>MES.dbo.SAP_AcikSiparis</code> (Aktif = 1) ×{" "}
+            Kaynak: <code>MDSSAP.dbo.SAP_AcikSiparis</code> (Aktif = 1) ×{" "}
             <code>MDSN.dbo.orme_tablo</code>. Tahmini süreler{" "}
             <code>orme_suresi_dk_1000gr</code> değeri tanımlı YZ kayıtlarından hesaplanır.
           </p>
         </>
       )}
+
+      {/* 347 MAKİNE DOLULUK ŞEMASI MODALI */}
+      <OrmeMachineSchemaModal
+        open={machineModalOpen}
+        onClose={() => setMachineModalOpen(false)}
+        machines={enrichedMachines}
+        metricUnit={metricUnit}
+        metricLabel={METRIC_META[metric].label}
+        isFetching={isFetching}
+        onRefresh={() => refetch()}
+        onOpenGrupModal={openGrupSetModal}
+      />
 
       {/* HIZLI TANIMLAMA MODALI (ATANMAMIŞ YZ -> dbo.orme_tablo) */}
       {assignForm && (
