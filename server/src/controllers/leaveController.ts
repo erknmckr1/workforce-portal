@@ -202,6 +202,36 @@ export const getLeaveLookups = async (
   }
 };
 
+const formatOverlapDateTr = (value: unknown): string => {
+  if (!value) return "";
+  const d = new Date(value as string | Date);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("tr-TR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Istanbul",
+  });
+};
+
+const buildOverlapErrorMessage = (
+  prefix: string,
+  overlappingLeave: any,
+): string => {
+  const rec = overlappingLeave?.get ? overlappingLeave.get({ plain: true }) : overlappingLeave;
+  const parts: string[] = [];
+  if (rec?.id) parts.push(`#${rec.id}`);
+  if (rec?.LeaveReason?.label) parts.push(String(rec.LeaveReason.label));
+  const startStr = formatOverlapDateTr(rec?.start_date);
+  const endStr = formatOverlapDateTr(rec?.end_date);
+  if (startStr && endStr) parts.push(`${startStr} - ${endStr}`);
+  if (rec?.LeaveStatus?.label) parts.push(String(rec.LeaveStatus.label));
+
+  return parts.length > 0 ? `${prefix} (${parts.join(" · ")}).` : `${prefix}.`;
+};
+
 // Yeni İzin Talebi Oluştur
 export const createLeave = async (
   req: Request,
@@ -267,14 +297,20 @@ export const createLeave = async (
           },
         ],
       },
+      include: [
+        { model: LeaveReason, attributes: ["label"], required: false },
+        { model: LeaveStatus, attributes: ["label"], required: false },
+      ],
       transaction,
     });
 
     if (overlappingLeave) {
       await transaction.rollback();
       return res.status(400).json({
-        message:
-          "Bu tarih aralığında zaten devam eden veya onay bekleyen bir izin talebiniz mevcut.",
+        message: buildOverlapErrorMessage(
+          "Bu tarih aralığında çakışan izin kaydı mevcut",
+          overlappingLeave,
+        ),
       });
     }
 
@@ -1052,14 +1088,20 @@ export const updateLeave = async (
           },
         ],
       },
+      include: [
+        { model: LeaveReason, attributes: ["label"], required: false },
+        { model: LeaveStatus, attributes: ["label"], required: false },
+      ],
       transaction,
     });
 
     if (overlappingLeave) {
       await transaction.rollback();
       return res.status(400).json({
-        message:
-          "Güncellenen tarih aralığı başka bir aktif/bekleyen talebinizle çakışmaktadır.",
+        message: buildOverlapErrorMessage(
+          "Güncellenen tarih aralığı başka bir izin kaydıyla çakışmaktadır",
+          overlappingLeave,
+        ),
       });
     }
 

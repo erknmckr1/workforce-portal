@@ -153,7 +153,11 @@ export default function Infirmary() {
       queryClient.invalidateQueries({ queryKey: ["infirmary-recent-leaves"] });
       queryClient.invalidateQueries({ queryKey: ["infirmary-all-history"] });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Kayıt sırasında bir hata oluştu";
+      const apiMessage = (error as { response?: { data?: { message?: string } } })
+        ?.response?.data?.message;
+      const message =
+        apiMessage ||
+        (error instanceof Error ? error.message : "Kayıt sırasında bir hata oluştu");
       toast.error(message);
     } finally {
       setIsSubmitting(false);
@@ -177,7 +181,11 @@ export default function Infirmary() {
       queryClient.invalidateQueries({ queryKey: ["infirmary-recent-leaves"] });
       queryClient.invalidateQueries({ queryKey: ["infirmary-all-history"] });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "İptal sırasında bir hata oluştu";
+      const apiMessage = (error as { response?: { data?: { message?: string } } })
+        ?.response?.data?.message;
+      const message =
+        apiMessage ||
+        (error instanceof Error ? error.message : "İptal sırasında bir hata oluştu");
       toast.error(message);
     }
   };
