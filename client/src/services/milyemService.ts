@@ -107,11 +107,27 @@ export function resetAllMilyemDemoData(): void {
 
 // --- LIVE MSSQL API CLIENT (/api/milyem-rules & /api/milyem-data) ---
 
-export async function fetchMilyemDatasetFromApi(): Promise<MilyemDataset> {
+export interface MilyemDatasetFetchParams {
+  startDate?: string;
+  endDate?: string;
+  days?: number;
+}
+
+export async function fetchMilyemDatasetFromApi(
+  params?: MilyemDatasetFetchParams
+): Promise<MilyemDataset> {
   const res = await apiClient.get<{
     success: boolean;
     data: MilyemDataset;
-  }>("/milyem-data");
+  }>("/milyem-data", {
+    params: params
+      ? {
+          ...(params.startDate ? { startDate: params.startDate } : {}),
+          ...(params.endDate ? { endDate: params.endDate } : {}),
+          ...(params.days ? { days: params.days } : {}),
+        }
+      : undefined,
+  });
   return res.data.data;
 }
 

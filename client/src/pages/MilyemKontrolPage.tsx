@@ -56,7 +56,6 @@ import {
   formatRuleSummary,
   getColorLabel,
   loadActionLogs,
-  loadMilyemDataset,
   loadOrderOverrides,
   parseToleranceExcelFile,
   reopenMilyemCaseApi,
@@ -182,6 +181,22 @@ const extractApiError = (err: unknown, fallback: string): string => {
   return anyErr?.response?.data?.message || anyErr?.message || fallback;
 };
 
+const EMPTY_LIVE_DATASET: MilyemDataset = {
+  sourceLabel: "Canlı SAP · MDSSAP yükleniyor...",
+  loadedAt: "",
+  mb51: [],
+  zlab: [],
+  coois: [],
+};
+
+const DEFAULT_LIVE_LOOKBACK_DAYS = 90;
+
+function getDefaultLookbackStartYmd(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - DEFAULT_LIVE_LOOKBACK_DAYS);
+  return formatLocalYmd(d);
+}
+
 export default function MilyemKontrolPage() {
   const outletContext = useOutletContext<MilyemLayoutOutletContext | null>();
   const { user } = useAuthStore();
@@ -192,20 +207,58 @@ export default function MilyemKontrolPage() {
     ? `${user.name} ${user.surname}`.trim()
     : "Kat Mühendisi";
 
-  // --- CANLI SAP DIŞA AKTARIM VERİSİ (/api/milyem-data · MB51 + ZLABR) ---
-  const [fallbackDataset] = useState<MilyemDataset>(() => loadMilyemDataset());
+  // Tarih filtresi state'i canlı MDSSAP sorgusunu da dinamik genişletebilmek için üstte tutulur
+  const [dateFilterField, setDateFilterField] =
+    useState<MilyemDateField>("productionDate");
+  const [columnFilters, setColumnFilters] = useState<Record<string, string>>(
+    {}
+  );
+
+  // Varsayılan son 90 gün canlı MDSSAP'tan çekilir; kullanıcı daha eski bir tarih seçerse
+  // API sorgusu otomatik olarak o başlangıç tarihine kadar genişler.
+  const defaultLookbackStart = useMemo(() => getDefaultLookbackStartYmd(), []);
+  const datasetQueryParams = useMemo(() => {
+    const prod = parseDateRangeFilter(columnFilters.productionDate);
+    const anal = parseDateRangeFilter(columnFilters.lastAnalysisDate);
+    const earliestStart = [prod.start, anal.start]
+      .filter(Boolean)
+      .sort()[0];
+    if (earliestStart && earliestStart < defaultLookbackStart) {
+      return {
+        startDate: earliestStart,
+        endDate: undefined as string | undefined,
+      };
+    }
+    return {
+      startDate: undefined as string | undefined,
+      endDate: undefined as string | undefined,
+    };
+  }, [columnFilters.productionDate, columnFilters.lastAnalysisDate, defaultLookbackStart]);
+
+  // --- CANLI SAP VERİTABANI (/api/milyem-data · MDSSAP.dbo.SAP_MB51 + SAP_Laboratuvar) ---
   const {
     data: apiDataset,
     isLoading: isDatasetLoading,
+    isFetching: isDatasetFetching,
     refetch: refetchDataset,
   } = useQuery({
-    queryKey: ["milyem-dataset"],
-    queryFn: fetchMilyemDatasetFromApi,
+    queryKey: [
+      "milyem-dataset",
+      datasetQueryParams.startDate || `last-${DEFAULT_LIVE_LOOKBACK_DAYS}d`,
+      datasetQueryParams.endDate || "today",
+    ],
+    queryFn: () =>
+      fetchMilyemDatasetFromApi(
+        datasetQueryParams.startDate
+          ? { startDate: datasetQueryParams.startDate }
+          : { days: DEFAULT_LIVE_LOOKBACK_DAYS }
+      ),
+    placeholderData: (prev) => prev,
     staleTime: 1000 * 60 * 2,
     retry: 1,
   });
 
-  const dataset: MilyemDataset = apiDataset || fallbackDataset;
+  const dataset: MilyemDataset = apiDataset || EMPTY_LIVE_DATASET;
 
   const [overrides, setOverrides] = useState<
     Record<string, MilyemOrderOverride>
@@ -368,11 +421,6 @@ export default function MilyemKontrolPage() {
   }, []);
   const [caratFilter, setCaratFilter] = useState<string>("ALL");
   const [colorFilter, setColorFilter] = useState<string>("ALL");
-  const [dateFilterField, setDateFilterField] =
-    useState<MilyemDateField>("productionDate");
-  const [columnFilters, setColumnFilters] = useState<Record<string, string>>(
-    {}
-  );
   const [globalFilter, setGlobalFilter] = useState("");
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
   const [expandedOrderNos, setExpandedOrderNos] = useState<string[]>([]);
@@ -1989,8 +2037,8 @@ export default function MilyemKontrolPage() {
                 : `${dataset.sourceLabel} · ${filteredOrders.length} / ${kpis.totalMeasurements} ölçüm kaydı (tüm geçmiş)`
             }
             icon={<FlaskConical size={16} className="text-amber-500" />}
-            loading={isDatasetLoading}
-            loadingText="MB51 ve ZLABR verileri yükleniyor..."
+            loading={isDatasetLoading || (isDatasetFetching && !apiDataset)}
+            loadingText="Canlı SAP (MDSSAP) verileri yükleniyor..."
             columns={columns}
             data={filteredOrders}
             getRowKey={(o) => o.rowKey}
